@@ -1,0 +1,27 @@
+# Build outputs / local tooling
+/build-work/
+/toolchain/
+*.apk
+*.idsig
+*.zip
+*.log
+*.jks
+*.keystore
+*.p12
+/keystore/
+/local.properties
+
+# Local secrets / tokens
+.gh_token
+.cf_token
+.cf_account
+.cf_global_key
+.netrc
+.env
+/env.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
