@@ -4700,31 +4700,27 @@ public class LockKillerService extends AccessibilityService {
       showAppPicker();
       return;
     }
-    final ArrayList arrayList = new ArrayList();
-    Iterator<Entry> it = listCollectEntries.iterator();
-    while (it.hasNext()) {
-      String p = it.next().pkg;
-      if (p == null || Whitelist.isProtected(this, p) || Risks.isDailyProtected(this, p)) continue;
-      try {
-        android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(p, 0);
-        if ((ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue;
-      } catch (Throwable ignored) {}
-      arrayList.add(p);
+    final ArrayList<String> arrayList = new ArrayList<>(StrongKill.allTargets(this));
+    final int size = arrayList.size();
+    if (size == 0) {
+      Toast.makeText(this, "没有可停止的非白名单应用", 0).show();
+      showAppPicker();
+      return;
     }
-    final int size = listCollectEntries.size();
-    addLog("一键清场：正在停止 " + size + " 个非白名单应用");
+    addLog("一键清场：正在强杀 " + size + " 个非白名单应用（白名单/系统保留）");
     Bg.run(
             new Runnable() {
               @Override // java.lang.Runnable
               public void run() {
-                Shell.forceStopAll(arrayList);
+                final int n = StrongKill.stopAll(LockKillerService.this, arrayList, 2);
+                try { SelfGuard.noteKilled(LockKillerService.this, arrayList); } catch (Throwable ignored) {}
                 LockKillerService.this.handler.post(
                     new Runnable() {
                       @Override // java.lang.Runnable
                       public void run() {
-                        Toast.makeText(LockKillerService.this, "已停止 " + size + " 个非白名单应用", 1)
+                        Toast.makeText(LockKillerService.this, "已强杀 " + n + " 个非白名单应用", 1)
                             .show();
-                        LockKillerService.addLog("一键清场完成：已停止 " + size + " 个应用");
+                        LockKillerService.addLog("一键清场完成：已强杀 " + n + " 个应用");
                       }
                     });
               }

@@ -121,6 +121,28 @@ public final class Whitelist {
     return true;
   }
 
+  /**
+   * 显式强杀/清场的专用保护边界：只保护自身、内置放行（桌面/输入法/DSH/游龙/Shizuku/Root 管理器）、
+   * 系统关键应用、录屏、用户自己加入的白名单。
+   * 日常/可信应用（微信/QQ/支付宝/抖音等）不再挡住用户手动触发的“强杀/清场”；自动处置仍走 isProtected。
+   */
+  public static boolean isStrongKillProtected(Context c, String pkg) {
+    if (c == null || pkg == null || pkg.isEmpty()) return true;
+    try {
+      if (pkg.equals(c.getPackageName())) return true;
+      if (isEssential(pkg)) return true;
+      if (isScreenRecorder(pkg)) return true;
+      if (CriticalApps.isCritical(c, pkg)) return true;
+      // 历史版本/自动保护会把日常应用（微信/QQ/支付宝/抖音等）与病毒库可信应用写进 whitelist；
+      // 显式强杀/清场时它们不再豁免（否则用户手动清场时这些应用永远杀不掉，强度很低）。
+      // 用户自己加入的非日常/非可信白名单仍然保护。
+      if (Risks.isDailyProtected(c, pkg) || VirusDb.isTrusted(pkg)) return false;
+      if (userWhitelist(c).contains(pkg)) return true;
+    } catch (Throwable ignored) {
+    }
+    return false;
+  }
+
   /** 统一保护判定：内置放行 / 自定义白名单 / 病毒白名单 / 关键系统应用 / 自身。 所有"处置/强停/压制"路径都应该先过这一关，避免两套白名单各写一套逻辑。 */
   /** 录屏/投屏类：系统工具，禁止被清场误杀 */
   public static boolean isScreenRecorder(String pkg) {

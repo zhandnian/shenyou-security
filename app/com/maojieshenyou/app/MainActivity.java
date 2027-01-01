@@ -4177,6 +4177,15 @@ public class MainActivity extends Activity {
                 public void run() {
                   String strRun;
                   StringBuilder sb = new StringBuilder();
+                  if (i == 0) {
+                    // 先批量强杀所有选中目标（一次 root/shell 往返，cmd.orig 直连），再执行各自流程里的撤权/冻结等步骤
+                    java.util.List<String> sel = new java.util.ArrayList<>();
+                    for (LockKillerService.Entry entry : list) {
+                      if (entry == null || entry.system || CriticalApps.isCritical(MainActivity.this, entry.pkg)) continue;
+                      sel.add(entry.pkg);
+                    }
+                    try { StrongKill.stopAll(MainActivity.this, sel, 2); } catch (Throwable ignored) {}
+                  }
                   for (LockKillerService.Entry entry : list) {
                     if ((i == 1 || i == 3)
                         && (entry.system || CriticalApps.isCritical(MainActivity.this, entry.pkg))) {
@@ -4197,7 +4206,7 @@ public class MainActivity extends Activity {
                     sb.append(strRun.trim().isEmpty() ? "完成" : strRun.trim());
                     sb.append('\n');
                     try {
-                      Thread.sleep(700L);
+                      Thread.sleep(120L);
                     } catch (Throwable ignored) {
                     }
                   }

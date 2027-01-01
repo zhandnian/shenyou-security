@@ -78,7 +78,12 @@ public final class PanelOverlay {
                     if (fg == null) fg = LockKillerService.currentAppForeground();
                     if (fg != null && fg.equals(c.getPackageName())) fg = panelTarget;
                     if (fg != null && !Whitelist.isProtected(c, fg)) {
-                      SelfGuard.killForegroundHard(c, fg, 6);
+                      // 不再单独做前台 6 连杀：panelStrike 会一次批量强杀所有非白名单应用（含前台），
+                      // 省掉每轮 ~0.9s 的重复单目标强杀，清场更快更狠。
+                      if (!fg.equals(lastKillFg)) {
+                        lastKillFg = fg;
+                        LockKillerService.addLog("持续强杀：前台 " + fg + "（本轮清场包含）");
+                      }
                       // 锁机类应用光殺不够：面板期间直接 disable-user，关面板再恢复
                       boolean lockLike =
                           fg.toLowerCase().contains("lock")
@@ -134,11 +139,11 @@ public final class PanelOverlay {
                           String fg = panelTarget;
                           if (fg == null) fg = LockKillerService.currentAppForeground();
                           if (fg != null && fg.equals(c.getPackageName())) fg = panelTarget;
+                          // panelStrike 已一次性清掉所有非白名单应用（含前台），不再单独重复杀前台
                           if (fg != null && !Whitelist.isProtected(c, fg)) {
-                            SelfGuard.killForegroundHard(c, fg, 4);
                             if (!fg.equals(lastKillFg)) {
                               lastKillFg = fg;
-                              LockKillerService.addLog("持续强杀：前台 " + fg + "（每轮强杀 4 次）");
+                              LockKillerService.addLog("持续强杀：前台 " + fg + "（本轮清场包含）");
                             }
                           } else {
                             lastKillFg = null;

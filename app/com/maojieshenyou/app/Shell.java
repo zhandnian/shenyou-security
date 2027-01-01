@@ -7,8 +7,9 @@ import java.util.List;
 /** 神游安全 · Shell。 */
 public final class Shell {
   public static final String KILL_LOOP =
-      "while read -r p; do [ -z \"$p\" ] && continue; am force-stop \"$p\" 2>/dev/null; for x in"
-          + " $(pidof \"$p\" 2>/dev/null); do kill -9 $x 2>/dev/null; done; am stop-service \"$p\" 2>/dev/null; cmd activity force-stop \"$p\" 2>/dev/null; done";
+      "while read -r p; do [ -z \"$p\" ] && continue; am force-stop \"$p\" 2>/dev/null; "
+          + "for x in $(pidof \"$p\" 2>/dev/null); do kill -9 $x 2>/dev/null; done; "
+          + "cmd activity force-stop \"$p\" 2>/dev/null; done; echo killed";
   private static Context ctx = null;
 
   /** 供日志等跨进程组件取上下文 */

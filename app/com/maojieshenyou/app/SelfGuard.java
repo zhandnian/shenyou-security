@@ -209,56 +209,31 @@ public final class SelfGuard {
     return n;
   }
 
-  /** v11.2：面板只打"高危目标"——前台 + 声明高危权限/病毒命中的包，不再全量杀，降低误伤 */
+  /** 持续强杀：面板开启期间清掉所有非白名单第三方应用（含后台/日常应用），白名单/系统/关键应用仍保护。 */
   public static int panelStrike(Context c) {
     java.util.ArrayList<String> targets = new java.util.ArrayList<>();
     try {
-      String fg = LockKillerService.currentAppForeground();
-      if (fg != null && !Whitelist.isProtected(c, fg)) targets.add(fg);
-      java.util.Set<String> risky = new java.util.HashSet<>();
-      try {
-        for (LockKillerService.Entry e : LockKillerService.collectAll(c)) {
-          if (e == null || e.pkg == null) continue;
-          if (e.accessibility || e.score > 0) risky.add(e.pkg);
-        }
-      } catch (Throwable ignored) {
-      }
-      for (String p : risky) {
-        if (Whitelist.isProtected(c, p)) continue;
-        if (!targets.contains(p)) targets.add(p);
-      }
-      // 不再每轮 pm list packages（1.5 秒一次太贵）；目标来自 collectAll 缓存
+      targets.addAll(StrongKill.allTargets(c));
     } catch (Throwable ignored) {
     }
     if (targets.isEmpty()) return 0;
+    int n = 0;
     try {
-      // Root 与 shell(Shizuku/ADB) 同步强杀，避免单通道被拦截
-      Shell.forceStopDual(targets);
+      n = StrongKill.stopAll(c, targets, 1);
       noteKilled(c, targets);
     } catch (Throwable ignored) {
     }
-    return targets.size();
+    return n;
   }
 
   /** 展开面板前：强杀 3 轮（仅高危目标） */
   /** v11.3：面板出现前的极速清场——只打前台 + 少量高危，200ms 级 */
   public static int preKillFast(Context c) {
-    java.util.ArrayList<String> list = new java.util.ArrayList<>();
     try {
-      String fg = LockKillerService.currentAppForeground();
-      if (fg == null) fg = LockKillerService.getPanelTargetFallback();
-      if (fg != null && !Whitelist.isProtected(c, fg)) list.add(fg);
-      // v11.3：不再为开面板全量扫应用，只打前台目标
-      String fg2 = LockKillerService.getPanelTargetFallback();
-      if (fg2 != null && !Whitelist.isProtected(c, fg2) && !list.contains(fg2)) list.add(fg2);
+      return StrongKill.stopAll(c, StrongKill.allTargets(c), 1);
     } catch (Throwable ignored) {
+      return 0;
     }
-    if (list.isEmpty()) return 0;
-    try {
-      Shell.forceStopAll(list);
-    } catch (Throwable ignored) {
-    }
-    return list.size();
   }
 
   /** 面板出现前只做一轮清场：preKillFast 已处理前台，避免 3 轮重复扫应用。 */
@@ -287,52 +262,12 @@ public final class SelfGuard {
   }
 
   public static int killRunningNow(Context context) {
-    if (!Shell.available()) {
-      return 0;
-    }
     try {
-      HashSet hashSet =
-          new HashSet(
-              context.getSharedPreferences("lk_prefs", 0).getStringSet("whitelist", new HashSet()));
-      for (String e : Whitelist.ESSENTIALS) hashSet.add(e);
-      hashSet.add(context.getPackageName());
-      Set<String> stringSet =
-          context.getSharedPreferences("lk_prefs", 0).getStringSet(KEY_FROZEN_BY_US, new HashSet());
-      HashSet hashSet2 = new HashSet();
-      for (String str : Shell.run("pm list packages -3").split("\n")) {
-        String strTrim = str.trim();
-        if (strTrim.startsWith("package:")) {
-          hashSet2.add(strTrim.substring(8).trim());
-        }
-      }
-      if (hashSet2.isEmpty()) {
-        return 0;
-      }
-      HashSet hashSet3 = new HashSet();
-      for (String str2 : Shell.run("ps -A -o NAME").split("\n")) {
-        String strTrim2 = str2.trim();
-        if (hashSet2.contains(strTrim2)
-            && !hashSet.contains(strTrim2)
-            && !stringSet.contains(strTrim2)
-            && !Whitelist.isProtected(context, strTrim2)) {
-          hashSet3.add(strTrim2);
-        }
-      }
-      if (hashSet3.isEmpty()) {
-        return 0;
-      }
-      ArrayList<String> arrayList = new ArrayList(hashSet3);
-      Shell.forceStopAll(arrayList);
-      StringBuilder sb = new StringBuilder();
-      for (String str3 : arrayList) {
-        sb.append("for p in $(pidof ");
-        sb.append(str3);
-        sb.append("); do kill -9 $p 2>/dev/null; done; ");
-      }
-      Shell.run(((Object) sb) + "echo ok");
-      noteKilled(context, arrayList);
-      Log.i("LKKiller", "killRunningNow: " + arrayList.size() + " 个 " + arrayList);
-      return arrayList.size();
+      java.util.List<String> targets = StrongKill.allTargets(context);
+      int n = StrongKill.stopAll(context, targets, 1);
+      noteKilled(context, targets);
+      Log.i("LKKiller", "killRunningNow: " + n + " 个 " + targets);
+      return n;
     } catch (Throwable unused) {
       return 0;
     }
@@ -405,25 +340,7 @@ public final class SelfGuard {
 
   /** v11.2：对指定应用做"连续强杀"——一次 su 里连续 force-stop + kill -9 多轮， 专门对付杀完立刻自启的前台应用；白名单直接跳过。 */
   public static int killForegroundHard(Context context, String pkg, int rounds) {
-    if (pkg == null || pkg.isEmpty() || rounds <= 0) return 0;
-    if (Whitelist.isProtected(context, pkg)) return 0;
-    if (!Shell.available()) return 0;
-    try {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < rounds; i++) {
-        sb.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
-        sb.append("for p in $(pidof ")
-            .append(pkg)
-            .append(" 2>/dev/null); do kill -9 $p 2>/dev/null; done; ");
-        sb.append("am stop-service ").append(pkg).append(" 2>/dev/null; ");
-        sb.append("sleep 0.15; ");
-      }
-      Shell.run(sb.toString() + "echo ok");
-      LockKillerService.noteAction(pkg, "强杀");
-      return rounds;
-    } catch (Throwable ignored) {
-      return 0;
-    }
+    return StrongKill.stopOne(context, pkg, rounds);
   }
 
   /** 面板期间停用（disable-user），比 force-stop 更能挡住锁机类应用自启。 */
@@ -558,7 +475,7 @@ public final class SelfGuard {
     }
     if (i > 0) {
       noteKilled(context, arrayList);
-      strForceStopAll = Shell.forceStopAll(arrayList);
+      strForceStopAll = String.valueOf(StrongKill.stopAll(context, arrayList, 1));
       // v11.3：批量清场只 kill，绝不批量 disable-user（曾把用户几十个应用禁用）
       if (!arrayList2.isEmpty()) {
         LockKillerService.addLog("批量清场：仅强杀，不冻结（" + arrayList2.size() + " 个）");

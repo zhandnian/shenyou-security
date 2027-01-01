@@ -59,12 +59,13 @@ public final class Actions {
       case "enable":
         return "pm enable " + Platform.userArg() + " " + str2;
       case "hammer":
-        return "am force-stop "
+        return "for i in 1 2 3; do am force-stop "
             + str2
-            + "; sleep 1; am force-stop "
+            + " 2>/dev/null; for x in $(pidof "
             + str2
-            + "; sleep 1; am force-stop "
-            + str2;
+            + " 2>/dev/null); do kill -9 $x 2>/dev/null; done; cmd activity force-stop "
+            + str2
+            + " 2>/dev/null; sleep 0.15; done";
       case "clear_data":
         return "pm clear " + str2;
       case "uninstall":
@@ -72,7 +73,13 @@ public final class Actions {
       case "remove_home":
         return "cmd role remove-role-holder android.app.role.HOME " + str2;
       case "stop":
-        return "am force-stop " + str2;
+        return "am force-stop "
+            + str2
+            + " 2>/dev/null; for x in $(pidof "
+            + str2
+            + " 2>/dev/null); do kill -9 $x 2>/dev/null; done; cmd activity stop-app "
+            + str2
+            + " 2>/dev/null";
       case "disable_acc":
         try {
           string =
@@ -243,7 +250,7 @@ public static String runPipeline(Context context, String str) {
         sb.append(stepResult.isEmpty() ? "完成" : stepResult);
         sb.append('\n');
         try {
-          Thread.sleep(350L);
+          Thread.sleep(160L);
         } catch (InterruptedException unused2) {
         }
       }
