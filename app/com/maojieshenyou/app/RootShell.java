@@ -201,6 +201,15 @@ public final class RootShell {
     return runOnceResult(cmd, stdin);
   }
 
+  /**
+   * 临时 root（独立 su 进程，不占用持久会话锁）：给清理看护脚本、面板批量强杀等后台任务用，
+   * 避免长任务阻塞卸载/列表刷新等关键路径。
+   */
+  public static ExecResult execRootTransient(String cmd) {
+    if (cmd == null) return ExecResult.failure("root", "empty");
+    return runOnceResult(cmd, null);
+  }
+
   /** 只验证 App 自身获得的直接 su 权限，不借用 mjsu/Shizuku 的结果。 */
   public static String runDirectRoot(String cmd) {
     if (Shell.a11yMode() && !YunMode.active()) return "";

@@ -90,6 +90,17 @@ public final class RootEnv {
     }
   }
 
+  /** 临时 root（独立 su 进程，不占用持久会话）；用于清理/面板强杀等后台任务。 */
+  public static String runRootTransient(String cmd) {
+    if (cmd == null) return "";
+    try {
+      ExecResult r = RootShell.execRootTransient(cmd);
+      if (r != null && (r.completed || r.timedOut)) return r.stdout == null ? "" : r.stdout;
+    } catch (Throwable ignored) {
+    }
+    return "";
+  }
+
   /** 本机可尝试的 su 候选路径（供 RootShell 逐条兜底，覆盖 Magisk/KSU/KSU Next/SukiSU/APatch/SuperSU）。 */
   public static String[] suCandidates() {
     return SU_PATHS.clone();

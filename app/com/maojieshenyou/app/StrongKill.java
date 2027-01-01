@@ -94,7 +94,7 @@ public final class StrongKill {
     String cmd = buildScript(valid, rounds);
     String out = "";
     try {
-      if (RootEnv.rootAvailable()) out = RootEnv.runRoot(cmd);
+      if (RootEnv.rootAvailable()) out = RootEnv.runRootTransient(cmd);
     } catch (Throwable ignored) {
     }
     if (out == null || !out.contains("killed")) {

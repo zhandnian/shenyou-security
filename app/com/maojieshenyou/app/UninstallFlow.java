@@ -150,7 +150,7 @@ public final class UninstallFlow {
     // 卸载前先拆掉目标留下的 root 看护脚本/通知，否则它可能在 pm uninstall 成功瞬间
     // force-stop 本应用，导致卸载后的清理与结果日志被中途打断。
     try {
-      LockKillerService.cleanupWatchdogsBounded(pkg, 900L);
+      LockKillerService.cleanupWatchdogsBounded(pkg, 400L);
     } catch (Throwable ignored) {
     }
 

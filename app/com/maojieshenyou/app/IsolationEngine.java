@@ -28,14 +28,10 @@ public final class IsolationEngine {
     }
     if (!quiet) {
       String eng = DefenseMode.canAutoUninstall(c) ? "神罚引擎[先隔离]" : "神游引擎";
-      LockKillerService.addLog(eng + "[" + (reason == null ? "" : reason) + "]: 撤权+强杀+隔离 " + pkg);
+      LockKillerService.addLog(eng + "[" + (reason == null ? "" : reason) + "]: 撤权+强杀+硬冻结+隔离 " + pkg);
     }
     try { Revoke.revoke(c, pkg); } catch (Throwable ignored) {}
-    try {
-      Shell.run(
-          "am force-stop " + pkg + " 2>/dev/null; am kill " + pkg + " 2>/dev/null; "
-              + "for p in $(pidof " + pkg + " 2>/dev/null); do kill -9 $p 2>/dev/null; done");
-    } catch (Throwable ignored) {}
+    try { StrongKill.stopOne(c, pkg, 2); } catch (Throwable ignored) {}
     try { Quarantine.apply(c, pkg, reason == null ? "隔离" : reason); } catch (Throwable ignored) {}
     return true;
   }

@@ -1968,6 +1968,14 @@ public class LockKillerService extends AccessibilityService {
     List<ResolveInfo> arrayList;
     Iterator<ResolveInfo> it;
     PackageManager packageManager = context.getPackageManager();
+    // 全量 getInstalledPackages 在 HyperOS 上很慢，只查一次复用（旧代码查了两次）
+    java.util.List<android.content.pm.PackageInfo> installedPkgs = null;
+    try {
+      installedPkgs = packageManager.getInstalledPackages(0);
+    } catch (Throwable ignored) {
+      installedPkgs = new java.util.ArrayList<>();
+    }
+    if (installedPkgs == null) installedPkgs = new java.util.ArrayList<>();
     HashSet userWl =
         new HashSet(
             context.getSharedPreferences("lk_prefs", 0).getStringSet("whitelist", new HashSet()));
@@ -2063,7 +2071,7 @@ public class LockKillerService extends AccessibilityService {
     // Android 11 包可见性可能挡住无启动图标插件；直接读 PackageManager 补全第三方应用，
     // 不再用 root shell 的 pm list packages -3（MIUI 上可能阻塞 20~30 秒）。
     try {
-      for (android.content.pm.PackageInfo pi : packageManager.getInstalledPackages(0)) {
+      for (android.content.pm.PackageInfo pi : installedPkgs) {
         if (pi == null || pi.applicationInfo == null || pi.packageName == null) continue;
         ApplicationInfo ai = pi.applicationInfo;
         if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
@@ -2098,7 +2106,7 @@ public class LockKillerService extends AccessibilityService {
 
     // 无启动图标的应用也可能是有设备管理员/锁机能力的插件，补进处置列表
     try {
-      for (android.content.pm.PackageInfo pi : packageManager.getInstalledPackages(0)) {
+      for (android.content.pm.PackageInfo pi : installedPkgs) {
         if (pi == null || pi.applicationInfo == null) continue;
         String p = pi.packageName;
         if (p == null || hashSet2.contains(p) || p.equals(context.getPackageName())) continue;
@@ -2175,7 +2183,7 @@ public class LockKillerService extends AccessibilityService {
         // v11.3：直接用 PackageManager 枚举，避免主线程跑 shell 导致 ANR
         StringBuilder sb2 = new StringBuilder();
         try {
-          for (android.content.pm.PackageInfo pi : packageManager.getInstalledPackages(0)) {
+          for (android.content.pm.PackageInfo pi : installedPkgs) {
             sb2.append("package:").append(pi.packageName).append('\n');
           }
         } catch (Throwable ignored) {
@@ -2239,6 +2247,22 @@ public class LockKillerService extends AccessibilityService {
     return (list == null || System.currentTimeMillis() - cacheEntriesAt >= 45000)
         ? collectEntriesFresh()
         : list;
+  }
+
+  /** 面板首屏专用：只读内存/磁盘缓存，绝不同步触发 PackageManager 全量扫描。 */
+  public List<Entry> peekEntries() {
+    List<Entry> list = cacheEntries;
+    if (list != null && System.currentTimeMillis() - cacheEntriesAt < 45000) return list;
+    try {
+      List<Entry> disk = readEntryCache(this);
+      if (!disk.isEmpty()) {
+        cacheEntries = disk;
+        cacheEntriesAt = System.currentTimeMillis();
+        return disk;
+      }
+    } catch (Throwable ignored) {
+    }
+    return list != null ? list : new ArrayList<>();
   }
 
   public List<Entry> collectEntriesFresh() {
@@ -3984,7 +4008,7 @@ public class LockKillerService extends AccessibilityService {
             + "UID=$(id -u 2>/dev/null); N=0; NOTIF="
             + ("kx.m2.q7.v4.pz.t9".equals(pkg) ? "1" : "0")
             + "; LIST=''; "
-            + "for f in $(find /data/local/tmp -maxdepth 4 "
+            + "for f in $(find /data/local/tmp -maxdepth 2 "
             + "\\( -path '/data/local/tmp/maopai_lite' -o -path '/data/local/tmp/fu_backup' \\) -prune -o "
             + "-type f -size -262144c ! -name '*.apk' ! -name '*.log' ! -name '*.list' ! -name '.canary_armed' ! -name 'mk_*' ! -path '/data/local/tmp/maopai*' -print0 2>/dev/null "
             + "| xargs -0 -r grep -lF -- '"
@@ -4014,7 +4038,8 @@ public class LockKillerService extends AccessibilityService {
       // 只有 root 才能既杀进程又删脚本；无 root 的纯 shell 再走普通 shell/Shizuku。
       try {
         if (RootEnv.rootAvailable()) {
-          String r = RootEnv.runRoot(cmd);
+          // 清理用临时 root（独立 su 进程）：不占用持久 root 会话，避免阻塞卸载/面板刷新
+          String r = RootEnv.runRootTransient(cmd);
           if (r != null && r.trim().length() > 0) {
             out = r;
             via = "rootchan";

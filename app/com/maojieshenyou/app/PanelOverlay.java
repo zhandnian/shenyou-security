@@ -490,8 +490,8 @@ public final class PanelOverlay {
                       try {
                         first =
                             svc != null
-                                ? svc.collectEntries()
-                                : LockKillerService.collectAll(app);
+                                ? svc.peekEntries()
+                                : LockKillerService.readEntryCache(app);
                       } catch (Throwable ignored) {
                       }
                       if (first != null) {

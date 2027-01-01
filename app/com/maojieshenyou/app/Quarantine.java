@@ -90,6 +90,8 @@ public final class Quarantine {
         return false;
       }
       StringBuilder cmd = new StringBuilder();
+      // 硬冻结：既 disable-user（系统不再启动）又 suspend（通知/后台全停），再叠 appops+断网
+      cmd.append("pm disable-user " + Platform.userArg() + " ").append(pkg).append(" 2>/dev/null; ");
       cmd.append("pm suspend " + Platform.userArg() + " ").append(pkg).append(" 2>/dev/null; ");
       cmd.append("appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW deny 2>/dev/null; ");
       cmd.append("appops set ").append(pkg).append(" RUN_IN_BACKGROUND ignore 2>/dev/null; ");
@@ -113,22 +115,24 @@ public final class Quarantine {
       }
       String verify = Shell.run(
           "dumpsys package " + pkg + " 2>/dev/null | grep -q 'suspended=true' && echo susp; "
+              + "pm list packages -d 2>/dev/null | grep -qx 'package:" + pkg + "' && echo disabled; "
               + "iptables -w -C OUTPUT -m owner --uid-owner " + uid + " -j DROP >/dev/null 2>&1 && echo net_out; "
               + "iptables -w -C INPUT -m owner --uid-owner " + uid + " -j DROP >/dev/null 2>&1 && echo net_in; "
               + "echo qdone");
       boolean suspended = verify != null && verify.contains("susp");
+      boolean disabled = verify != null && verify.contains("disabled");
       boolean netOut = verify != null && verify.contains("net_out");
       boolean netIn = verify != null && verify.contains("net_in");
-      // 至少挂起成功，或两个方向网络规则都生效才记为隔离；避免只生效一半却显示成功
-      if (!suspended && !(netOut && netIn)) {
+      // 至少 disable-user 或 suspend 成功，或两个方向网络规则都生效才记为隔离
+      if (!disabled && !suspended && !(netOut && netIn)) {
         LockKillerService.addLog(
-            "隔离校验失败，未真正生效: " + pkg + " suspend=" + suspended + " netOut=" + netOut
-                + " netIn=" + netIn);
+            "隔离校验失败，未真正生效: " + pkg + " disabled=" + disabled + " suspend=" + suspended
+                + " netOut=" + netOut + " netIn=" + netIn);
         return false;
       }
       saveUid(c, pkg, uid);
       LockKillerService.addLog(
-          "隔离校验: " + pkg + " suspend=" + suspended + " netOut=" + netOut + " netIn=" + netIn);
+          "隔离校验: " + pkg + " disabled=" + disabled + " suspend=" + suspended + " netOut=" + netOut + " netIn=" + netIn);
       java.util.Set<String> set =
           new java.util.HashSet<>(
               c.getSharedPreferences("lk_prefs", 0)
@@ -191,7 +195,9 @@ public final class Quarantine {
         int u = uidOf(c, p);
         if (u > 0) {
           uids.add(u);
-          // 只解除隔离（suspend/断网/自身 appops）；不再 pm enable，避免把单独冻结的应用解冻
+          // 解除隔离：enable/unhide + unsuspend + 恢复 appops + 删网络规则
+          restore.append("pm enable " + Platform.userArg() + " ").append(p).append(" 2>/dev/null; ");
+          restore.append("pm unhide ").append(p).append(" 2>/dev/null; ");
           restore.append("pm unsuspend " + Platform.userArg() + " ").append(p).append(" 2>/dev/null; ");
           restore.append("appops set ").append(p).append(" RUN_IN_BACKGROUND allow 2>/dev/null; ");
           restore.append("appops set ").append(p).append(" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; ");
@@ -218,10 +224,11 @@ public final class Quarantine {
           if (p != null && !p.isEmpty()) {
             verifyCmd.append("dumpsys package ").append(p)
                 .append(" 2>/dev/null | grep -q 'suspended=true' && echo susp_left; ");
+            verifyCmd.append("pm list packages -d 2>/dev/null | grep -qx 'package:").append(p).append("' && echo dis_left; ");
           }
         }
         String verify = Shell.run(verifyCmd.toString() + "echo checked");
-        if (verify != null && (verify.contains("left") || verify.contains("susp_left"))) {
+        if (verify != null && (verify.contains("left") || verify.contains("susp_left") || verify.contains("dis_left"))) {
           LockKillerService.addLog("解除全部隔离不完整，仍有 iptables/suspend 残留，保留记录");
           return false;
         }
@@ -259,7 +266,9 @@ public final class Quarantine {
         return;
       }
       String out = Shell.run(
-          "pm unsuspend " + Platform.userArg() + " " + pkg + " 2>/dev/null; "
+          "pm enable " + Platform.userArg() + " " + pkg + " 2>/dev/null; "
+              + "pm unhide " + pkg + " 2>/dev/null; "
+              + "pm unsuspend " + Platform.userArg() + " " + pkg + " 2>/dev/null; "
               + "appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
               + "appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
               + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow 2>/dev/null; "
@@ -272,8 +281,9 @@ public final class Quarantine {
       String verify = Shell.run(
           "iptables -w -S 2>/dev/null | grep -q -- '--uid-owner " + uid + "' && echo left; "
               + "dumpsys package " + pkg + " 2>/dev/null | grep -q 'suspended=true' && echo susp_left; "
+              + "pm list packages -d 2>/dev/null | grep -qx 'package:" + pkg + "' && echo dis_left; "
               + "echo qdone");
-      if (verify != null && (verify.contains("left") || verify.contains("susp_left"))) {
+      if (verify != null && (verify.contains("left") || verify.contains("susp_left") || verify.contains("dis_left"))) {
         LockKillerService.addLog("解除隔离不完整，状态仍残留: " + pkg + " uid=" + uid);
         return;
       }
