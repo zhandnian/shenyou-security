@@ -1426,7 +1426,7 @@ public class LockKillerService extends AccessibilityService {
       return;
     }
     long jCurrentTimeMillis = System.currentTimeMillis();
-    if (jCurrentTimeMillis - this.lastVolumeKeyAt < 1500) {
+    if (isVolumeKeyRecent(1500L)) {
       Log.i(TAG, "音量守护(" + str + ")：用户按键引起，跳过");
       return;
     }
@@ -2417,10 +2417,13 @@ public class LockKillerService extends AccessibilityService {
   private void startRootVolumeWatcher() {
     try {
       if (volStarted) return;
-      if (!Shell.useRoot() || !RootShell.isAvailable()) return; // shell-only 测试时不走 root
+      // 有 root 就更新/启动 root 音量监听；不再要求当前引擎必须是 Root 通道，
+      // 否则切到 Shizuku/无线后旧 volwatch 进程一直跑旧脚本，物理按键时间戳不会更新。
+      if (!RootEnv.rootAvailable()) return;
       volStarted = true;
       final String sh =
           "BASE=/data/local/tmp/maopai_lite\n"
+              + "VFILE=" + Platform.appDataDir(getPackageName()) + "/files/vol_last\n"
               + "PIDF=$BASE/volwatch.pid\n"
               + "LOCK=$BASE/volwatch.lock\n"
               + "if ! mkdir $LOCK 2>/dev/null; then P=$(cat $PIDF 2>/dev/null); "
@@ -2434,6 +2437,7 @@ public class LockKillerService extends AccessibilityService {
               + "/system/bin/getevent -l 2>>$BASE/volwatch.err | while read -r l; do\n"
               + "  case \"$l\" in\n"
               + "    *KEY_VOLUMEUP*DOWN*|*KEY_VOLUMEDOWN*DOWN*|*0073*00000001*|*0072*00000001*)\n"
+              + "      date +%s > \"$VFILE\" 2>/dev/null; chmod 644 \"$VFILE\" 2>/dev/null\n"
               + "      N=$(date +%s); [ $((N-LAST)) -gt 2 ] && CNT=0; CNT=$((CNT+1)); LAST=$N\n"
               + "      if [ $CNT -ge 3 ]; then CNT=0; T=$(cat /proc/1/root" + Platform.appDataDir(getPackageName()) + "/files/lite_token 2>/dev/null); [ -z \"$T\" ] && T=$(cat $BASE/token 2>/dev/null);\n"
               + "        /system/bin/am broadcast -a com.maojieshenyou.app.LITE_TRIGGER --es token \"$T\" --es src volume >/dev/null 2>&1;\n"
@@ -2446,9 +2450,13 @@ public class LockKillerService extends AccessibilityService {
       java.io.FileWriter w = new java.io.FileWriter(f, false);
       w.write(sh);
       w.close();
-      RootShell.run("chmod 755 " + f.getAbsolutePath() + "; cp -f " + f.getAbsolutePath()
-          + " /data/local/tmp/maopai_lite/volwatch.sh 2>/dev/null; chmod 755 /data/local/tmp/maopai_lite/volwatch.sh 2>/dev/null; "
-          + "setsid sh " + f.getAbsolutePath() + " >/dev/null 2>&1 &");
+      RootEnv.runRoot(
+          "chmod 755 '" + f.getAbsolutePath() + "'; cp -f '" + f.getAbsolutePath()
+              + "' /data/local/tmp/maopai_lite/volwatch.sh 2>/dev/null; "
+              + "chmod 755 /data/local/tmp/maopai_lite/volwatch.sh 2>/dev/null; "
+              + "for p in $(ps -A -o PID,ARGS 2>/dev/null | awk '$2==\"sh\" && ($3==\"/data/local/tmp/maopai_lite/volwatch.sh\" || $3 ~ /\\/files\\/volwatch\\.sh$/) {print $1}'); do kill -9 $p 2>/dev/null; done; "
+              + "rm -rf /data/local/tmp/maopai_lite/volwatch.lock /data/local/tmp/maopai_lite/volwatch.pid 2>/dev/null; "
+              + "setsid sh '" + f.getAbsolutePath() + "' >/dev/null 2>&1 &");
       addLog("音量键监听：已启动");
     } catch (Throwable ignored) {}
   }
@@ -4319,7 +4327,34 @@ public class LockKillerService extends AccessibilityService {
   }
 
   public boolean isVolumeKeyRecent(long ms) {
-    return System.currentTimeMillis() - this.lastVolumeKeyAt < ms;
+    long now = System.currentTimeMillis();
+    if (now - this.lastVolumeKeyAt < ms) return true;
+    // 兼容旧版/系统直接派发路径：onKeyEvent 里写入的 last_key_at
+    try {
+      long prefAt = getSharedPreferences("lk_prefs", 0).getLong("last_key_at", 0L);
+      if (prefAt > 0 && now - prefAt < ms) return true;
+    } catch (Throwable ignored) {
+    }
+    // 无障碍不再申请按键过滤后，物理音量键可能到不了 onKeyEvent；
+    // root volwatch 会在每次物理音量键按下时写 files/vol_last（epoch 秒），这里兜底识别为用户按键。
+    try {
+      java.io.File f = new java.io.File(getFilesDir(), "vol_last");
+      if (f.exists()) {
+        java.io.BufferedReader br =
+            new java.io.BufferedReader(new java.io.FileReader(f));
+        String line = br.readLine();
+        br.close();
+        if (line != null) {
+          long sec = Long.parseLong(line.trim());
+          if (sec > 0) {
+            long ts = sec * 1000L;
+            if (now - ts < ms + 1000L) return true;
+          }
+        }
+      }
+    } catch (Throwable ignored) {
+    }
+    return false;
   }
 
   /** v4.58：特殊权限申请面板（默认 15 秒后拒绝） */
@@ -5207,8 +5242,11 @@ public class LockKillerService extends AccessibilityService {
               }
             }
           });
-      // 音量/电源键消费掉，BACK 不消费（面板还要用）
-      return code == 24 || code == 25 || code == 26;
+      // 关键：音量/电源键不消费。历史无障碍 XML 仍带 canRequestFilterKeyEvents，
+      // MIUI 会把物理音量键派发到本服务；若 onKeyEvent 返回 true，系统会认为无障碍已处理，
+      // 于是既不调音量也不弹音量条（实测 MiuiInputKey: application accessibility handled this event）。
+      // 返回 false 让事件继续交给系统/前台应用；三连按计数仍由 root volwatch 负责。
+      return false;
     } catch (Throwable t) {
       Log.w(TAG, "onKeyEvent 异常（已兜底）: " + t);
       return false;
