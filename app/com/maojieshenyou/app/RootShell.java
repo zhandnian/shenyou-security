@@ -97,6 +97,7 @@ public final class RootShell {
       sess = null;
       sessIn = null;
       sessOut = null;
+      sessDegradedUntil = System.currentTimeMillis() + 15000L;
       return false;
     }
   }
@@ -187,6 +188,19 @@ public final class RootShell {
     return execResult(cmd, stdin).stdout;
   }
 
+  /**
+   * 强制直接 Root 通道（模块管理/管理员移除/看护清理用）：不看当前引擎通道（无线/Shizuku/神陨）。
+   * 只走本机 su 会话与 su 候选路径，不借用 mjsu/Shizuku。调用方负责在后台线程执行。
+   */
+  public static ExecResult execRootDirect(String cmd, String stdin) {
+    if (cmd == null) return ExecResult.failure("root", "empty");
+    if (stdin == null) {
+      ExecResult fast = trySessionResult(cmd);
+      if (fast != null) return fast;
+    }
+    return runOnceResult(cmd, stdin);
+  }
+
   /** 只验证 App 自身获得的直接 su 权限，不借用 mjsu/Shizuku 的结果。 */
   public static String runDirectRoot(String cmd) {
     if (Shell.a11yMode() && !YunMode.active()) return "";
@@ -271,9 +285,11 @@ public final class RootShell {
 
   private static ExecResult runOnceResult(String cmd, String stdin) {
     String su0 = RootEnv.suBin();
-    String[] binaries = su0.equals("su")
-        ? new String[] {"/system/bin/su", "su"}
-        : new String[] {su0, "/system/bin/su", "su"};
+    java.util.LinkedHashSet<String> cand = new java.util.LinkedHashSet<>();
+    if (su0 != null && !su0.isEmpty()) cand.add(su0);
+    for (String p : RootEnv.suCandidates()) cand.add(p);
+    cand.add("su");
+    String[] binaries = cand.toArray(new String[0]);
     String lastErr = "";
     for (int i = 0; i <= binaries.length; i++) {
       Process process = null;

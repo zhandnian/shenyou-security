@@ -690,8 +690,9 @@ public final class AvGuard {
   // ------------------------------------------------------------ 短信库监控
 
   /** 短信库文件名在不同 ROM 上不一样：AOSP/小米/三星多是 mmssms.db，Google Messages 用 bugle_db。 */
-  private static final String SMS_DB_GREP =
-      "mmssms\\.db|bugle_db|sms.*\\.db|mms.*\\.db|messages.*\\.db";
+    private static final String SMS_DB_GREP =
+      "/(com\\.android\\.providers\\.telephony|com\\.google\\.android\\.apps\\.messaging)/databases/(mmssms|bugle_db)";
+
 
   private static void checkSmsRead(Context c) {
     if (!RootShell.isAvailable()) return;
@@ -705,11 +706,14 @@ public final class AvGuard {
                   + SMS_DB_GREP
                   + "' | "
                   + "sed 's#.*/proc/##; s#/fd.*##' | sort -u); do "
+                  + "[ -d /proc/$p ] || continue; "
                   + "u=$(awk '/^Uid:/{print $2}' /proc/$p/status 2>/dev/null); "
-                  + "[ -n \"$u\" ] && [ \"$u\" -ge "
+                  + "case \"$u\" in ''|*[!0-9]*) continue ;; esac; "
+                  + "[ \"$u\" -ge "
                   + firstAppUid
-                  + " ] 2>/dev/null && "
-                  + "echo \"$u $(cat /proc/$p/cmdline 2>/dev/null | tr '\\0' ' ')\"; done");
+                  + " ] 2>/dev/null || continue; "
+                  + "cmd=$(cat /proc/$p/cmdline 2>/dev/null | tr '\\0' ' '); "
+                  + "[ -n \"$cmd\" ] && echo \"$u $cmd\"; done 2>/dev/null");
     } catch (Throwable t) {
       return;
     }
@@ -718,9 +722,17 @@ public final class AvGuard {
     for (String line : out.split("\n")) {
       final String p = line.trim();
       if (p.isEmpty()) continue;
-      String proc = p.substring(p.indexOf(' ') + 1).trim();
+      int sp = p.indexOf(' ');
+      if (sp <= 0) continue;
+      String uidStr = p.substring(0, sp).trim();
+      if (!uidStr.matches("[0-9]+")) continue; // 过滤 Terminated/Killed/cat 等 shell 提示语
+      String proc = p.substring(sp + 1).trim();
       if (proc.isEmpty()) continue;
-      String pkg = proc.split(":")[0].split(" ")[0];
+      if (proc.equals("Terminated") || proc.equals("Killed") || proc.startsWith("cat:")
+          || proc.startsWith("/proc/")) continue;
+      String pkg = proc.split(":")[0].split(" ")[0].trim();
+      // 只接受正常包名格式，避免把 Terminated 之类的文本当应用名弹告警
+      if (pkg.isEmpty() || !pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")) continue;
       if (white.contains(pkg)) continue;
       if (pkg.contains("com.lockkiller")) continue;
       // v11.3：系统组件（WebView/MediaProvider 等）与本机工具不算验证码窃取

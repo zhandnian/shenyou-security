@@ -32,13 +32,16 @@ public final class RootEnv {
   };
   private static final String[] SU_PATHS = {
     "/data/adb/ksu/bin/su", "/data/adb/ksu-next/bin/su", "/data/adb/sukisu/bin/su",
-    "/data/adb/ap/bin/su", "/data/adb/magisk/su", "/debug_ramdisk/su", "/sbin/su",
+    "/data/adb/ap/bin/su", "/data/adb/apatch/su", "/data/adb/ksu-next/su",
+    "/data/adb/sukisu/su", "/data/adb/magisk/su", "/debug_ramdisk/su", "/sbin/su",
     "/su/bin/su", "/system/bin/su", "/system/xbin/su"
   };
   private static final String[] MANAGER_PACKAGES = {
     "me.weishu.kernelsu", "com.rifsxd.ksunext", "com.sukisu.ultra",
-    "me.bmax.apatch", "com.topjohnwu.magisk", "eu.chainfire.supersu",
-    "com.noshufou.android.su", "com.koushikdutta.superuser", "com.kingroot.kinguser"
+    "me.bmax.apatch", "com.topjohnwu.magisk", "io.github.huskydg.magisk",
+    "io.github.vvb2060.magisk", "eu.chainfire.supersu",
+    "com.noshufou.android.su", "com.koushikdutta.superuser", "com.kingroot.kinguser",
+    "com.kingo.root", "com.qihoo.root"
   };
 
   private RootEnv() {}
@@ -48,12 +51,48 @@ public final class RootEnv {
   }
 
   private static String run(String cmd) {
+    return runRoot(cmd);
+  }
+
+  /**
+   * 模块管理专用：强制走本机 Root 通道（RootShell / mjsu），
+   * 不跟随当前“无线 ADB / Shizuku / root”引擎选择。
+   * 原因：无线 ADB 是 uid2000，进不了 /data/adb，也跑不了 ksud；
+   * 否则一键写入会在无线引擎下误报“未检测到模块管理器/刷入失败”。
+   */
+  public static String runRoot(String cmd) {
+    if (cmd == null) return "";
+    // 模块管理强制 Root：不受当前引擎通道（无线 ADB / Shizuku / 神陨）限制，
+    // 直接走 su/Magisk/KSU/APatch 或 mjsu；否则“无线引擎 + 有 root 无 mjsu”时一键写入会误报失败。
     try {
-      String s = Shell.runRaw(cmd);
-      return s == null ? "" : s;
+      ExecResult r = RootShell.execRootDirect(cmd, null);
+      if (r != null && (r.completed || r.timedOut)) return r.stdout == null ? "" : r.stdout;
+    } catch (Throwable ignored) {}
+    try {
+      if (MjSu.isAvailable()) {
+        ExecResult r = MjSu.execResult(cmd, null, false);
+        if (r != null && r.completed) return r.stdout == null ? "" : r.stdout;
+      }
+    } catch (Throwable ignored) {}
+    try {
+      ExecResult r = RootShell.execResult(cmd, null);
+      if (r != null && r.completed) return r.stdout == null ? "" : r.stdout;
+    } catch (Throwable ignored) {}
+    return "";
+  }
+
+  public static boolean rootAvailable() {
+    try {
+      return RootShell.isAvailable() || RootShell.isDirectAvailable() || MjSu.isAvailable()
+          || Cap.hasRoot();
     } catch (Throwable t) {
-      return "";
+      return false;
     }
+  }
+
+  /** 本机可尝试的 su 候选路径（供 RootShell 逐条兜底，覆盖 Magisk/KSU/KSU Next/SukiSU/APatch/SuperSU）。 */
+  public static String[] suCandidates() {
+    return SU_PATHS.clone();
   }
 
   private static String firstExisting(String[] paths) {
@@ -203,7 +242,7 @@ public final class RootEnv {
     long now = System.currentTimeMillis();
     String c = cachedSu;
     if (c != null && now - suAt < TTL) return c;
-    String first = "su";
+    String first = "";
     for (String p : SU_PATHS) {
       try {
         if (new java.io.File(p).exists()) {
@@ -213,6 +252,8 @@ public final class RootEnv {
       } catch (Throwable ignored) {
       }
     }
+    // App 通常无权 stat /data/adb 下的 su；此时退回 PATH 里的 su，由 RootShell 再逐条候选路径兜底。
+    if (first.isEmpty()) first = "su";
     cachedSu = first;
     suAt = now;
     return first;

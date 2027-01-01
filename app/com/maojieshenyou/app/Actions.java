@@ -194,9 +194,15 @@ public static String runPipeline(Context context, String str) {
           continue;
         }
         if ("uninstall".equals(str2) && !Cap.mustUseA11y(context)) {
+          if (!DefenseMode.canAutoUninstall(context)) {
+            LockKillerService.addLog("神游/非神罚模式：强杀步骤不自动卸载，转为隔离: " + str);
+            IsolationEngine.isolate(context, str, "神游模式隔离");
+            sb.append("· 卸载 → 神游模式改为隔离/冻结（不自动卸载）\n");
+            continue;
+          }
           UninstallFlow.run(context, str, str);
-          LockKillerService.addLog("强杀步骤[卸载]交给统一流程: " + str);
-          sb.append("· 卸载 → 已交给统一流程（正门→L1→L2）\n");
+          LockKillerService.addLog("强杀步骤[卸载]交给神罚通用卸载: " + str);
+          sb.append("· 卸载 → 已交给神罚通用卸载（正门→L1→L2）\n");
           continue;
         }
         if ("uninstall".equals(str2) && Cap.mustUseA11y(context)) {

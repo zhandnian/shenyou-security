@@ -39,12 +39,9 @@ public final class Bootstrap {
         + "[ -n \"$CUR\" ] && CUR=\"$CUR:\"; "
         + "settings $USER_ARG put secure enabled_accessibility_services \"$CUR$OUR\" 2>/dev/null ;; esac\n"
         + "settings $USER_ARG put secure accessibility_enabled 1 2>/dev/null\n"
-        + "# 3) 拉起门禁与 lite\n"
+        + "# 3) 拉起当前 ShellGate 门禁（旧版轻量门禁已移除，不再启动）\n"
         + "[ -f $BASE/gate_shell.sh ] && setsid /system/bin/sh $BASE/gate_shell.sh </dev/null"
         + " >/dev/null 2>&1 &\n"
-        + "[ -f $BASE/lite.sh ] && setsid /system/bin/sh $BASE/lite.sh </dev/null >/dev/null 2>&1"
-        + " &\n"
-        + "# gate_lite 由 lite 按槽位自行补位，开机不再重复起 3 份\n"
         + "echo \"$(date) bootstrap ok\" >> $BASE/bootstrap.log\n";
   }
 

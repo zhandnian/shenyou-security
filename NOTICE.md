@@ -1,7 +1,7 @@
 # NOTICE / 开源许可与借鉴声明
 
-神游安全（Shenyou Security）v17.92 应用层源码包
-日期：2026-12-31
+神游安全（Shenyou Security）v18.0 应用层源码包
+日期：2027-01-01
 
 本文件说明本源码包中包含的第三方组件、借鉴/参考过的开源项目以及边界。
 本项目原创代码采用 MIT 许可证（见 `LICENSE`）；第三方组件保持其各自许可证（见 `THIRD_PARTY_LICENSES/`）。**MIT 不覆盖第三方组件。**
@@ -53,8 +53,8 @@
 | Yashborse4/Brahmastra-launcher | 未标许可证 | 锁屏/防恢复出厂/Lock Task（仅产品参考） |
 | ripplefocus/ripplefocus.github.io | 未标许可证 | 无线调试 shell 守护与重连思路（仅调研） |
 
-### 2.3 预拦截 / 防冻结 / 系统框架 Hook 方向调研（尚未编入 v17.92 代码）
-目标：不启用 Device Owner，在 Shizuku/ADB 或 Root 冻结工具执行 `am force-stop`、`pm disable-user`、`pm suspend` 等命令前，由系统保护门拒绝/忽略。以下为 2026-12-31 补充调研，**尚未把相关代码/模块并入本源码包**：
+### 2.3 预拦截 / 防冻结 / 系统框架 Hook 方向调研（尚未编入 v18.0 代码）
+目标：不启用 Device Owner，在 Shizuku/ADB 或 Root 冻结工具执行 `am force-stop`、`pm disable-user`、`pm suspend` 等命令前，由系统保护门拒绝/忽略。以下为 2027-01-01 补充调研，**尚未把相关代码/模块并入本源码包**：
 
 | 项目 | 许可证 | 参考点 / 使用建议 |
 |---|---|---|

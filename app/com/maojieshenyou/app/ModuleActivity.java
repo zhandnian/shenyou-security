@@ -378,7 +378,7 @@ public class ModuleActivity extends Activity {
     box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(dp(20), dp(18), dp(20), dp(12));
     TextView title = text("正在刷入模块", 18, "#1565C0"); title.setTypeface(null, Typeface.BOLD); box.addView(title);
-    final TextView sub = text("真实执行模块写入与热启动", 12, "#64748B"); sub.setPadding(0, dp(5), 0, dp(10)); box.addView(sub);
+    final TextView sub = text("阶段 1/5 · " + stages[0], 12, "#64748B"); sub.setPadding(0, dp(5), 0, dp(10)); box.addView(sub);
     final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
     bar.setMax(100); box.addView(bar, new LinearLayout.LayoutParams(-1, dp(12)));
     final TextView[] rows = new TextView[stages.length];

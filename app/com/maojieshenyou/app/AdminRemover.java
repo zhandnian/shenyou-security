@@ -23,7 +23,10 @@ public final class AdminRemover {
   private static volatile long lastStepAt;
   private static volatile long confirmAt;
   private static volatile Context pendingCtx;
+  private static volatile boolean pendingContinue;
+  private static volatile boolean pendingManual;
   private static final java.util.ArrayDeque<String> ADMIN_QUEUE = new java.util.ArrayDeque<>();
+  private static final java.util.Set<String> MANUAL_PKGS = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
   private static final java.util.Map<String, Long> RECENT_REMOVED =
       new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -58,7 +61,8 @@ public final class AdminRemover {
    * 调用 removeActiveAdmin 是系统允许的。root 只负责切换 UID，不伪造权限。
    */
   public static boolean removeByTargetUid(Context c, String pkg) {
-    if (!Shell.useRoot()) return false; // 纯 Shell 模式禁止 su/切换目标 UID
+    // 允许本机任意 root 通道（root 引擎 / 直连 su / mjsu）；纯 Shell 无 root 时禁止 su/切换目标 UID
+    if (!RootEnv.rootAvailable()) return false;
     try {
       if (c == null || pkg == null) return false;
       DevicePolicyManager dpm =
@@ -75,7 +79,7 @@ public final class AdminRemover {
       int uid = c.getPackageManager().getApplicationInfo(pkg, 0).uid;
       String src = c.getApplicationInfo().sourceDir;
       String helper = "/data/local/tmp/rmadmin.apk";
-      RootShell.run(
+      RootEnv.runRoot(
           "cp -f '" + src + "' " + helper + " 2>/dev/null; chmod 644 " + helper + " 2>/dev/null");
       String su = RootEnv.suBin();
       String cls = admin.getClassName();
@@ -95,7 +99,7 @@ public final class AdminRemover {
       String out = "";
       boolean gone = false;
       for (String cmd : cmds) {
-        out = RootShell.run(cmd);
+        out = RootEnv.runRoot(cmd);
         gone = !isAdminActive(c, pkg);
         if (gone) break;
       }
@@ -109,11 +113,81 @@ public final class AdminRemover {
     }
   }
 
+  /**
+   * 卸载前的高速管理员移除：root/mjsu 用目标 UID 自移除，或 dpm 移除 testOnly 管理员；
+   * 纯 shell 只尝试 dpm（testOnly），失败则回退到系统停用页代点。
+   */
+  public static boolean tryFastRemove(Context c, String pkg) {
+    if (c == null || pkg == null) return false;
+    if (!isAdminActive(c, pkg)) return true;
+    try {
+      DevicePolicyManager dpm =
+          (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+      java.util.List<ComponentName> comps = new java.util.ArrayList<>();
+      if (dpm != null) {
+        for (ComponentName cn : dpm.getActiveAdmins()) {
+          if (cn != null && pkg.equals(cn.getPackageName())) comps.add(cn);
+        }
+      }
+      if (RootEnv.rootAvailable() || MjSu.isAvailable() || RootShell.isAvailable()) {
+        if (removeByTargetUid(c, pkg)) {
+          RECENT_REMOVED.put(pkg, Long.valueOf(System.currentTimeMillis()));
+          return true;
+        }
+        for (ComponentName cn : comps) {
+          String comp = cn.flattenToString();
+          RootEnv.runRoot("dpm remove-active-admin " + Platform.userArg() + " '" + comp
+              + "' 2>/dev/null; pm disable " + Platform.userArg() + " '" + comp + "' 2>/dev/null; echo ok");
+          if (!isAdminActive(c, pkg)) {
+            RECENT_REMOVED.put(pkg, Long.valueOf(System.currentTimeMillis()));
+            return true;
+          }
+        }
+      }
+      if (Shell.available()) {
+        for (ComponentName cn : comps) {
+          String comp = cn.flattenToString();
+          Shell.run("dpm remove-active-admin " + Platform.userArg() + " '" + comp + "' 2>/dev/null");
+          if (!isAdminActive(c, pkg)) {
+            RECENT_REMOVED.put(pkg, Long.valueOf(System.currentTimeMillis()));
+            return true;
+          }
+        }
+      }
+    } catch (Throwable t) {
+      LockKillerService.addLog("管理员快速移除异常: " + pkg + " " + t);
+    }
+    return !isAdminActive(c, pkg);
+  }
+
+  private static void afterAdminRemoved(Context ctx, String pkg) {
+    boolean manual = pendingManual;
+    boolean cont = pendingContinue;
+    boolean autoOk = false;
+    if (!manual && cont && DefenseMode.canAutoUninstall(ctx)) {
+      try { autoOk = PunishJudge.judge(ctx, pkg, "admin").allow; } catch (Throwable ignored) {}
+    }
+    if (manual || autoOk) {
+      LockKillerService.addLog("设备管理员已移除 → 继续通用卸载: " + pkg);
+      ForceUninstall.run(ctx, pkg, pkg);
+    } else {
+      LockKillerService.addLog("设备管理员已移除；非神罚/识别未确认 → 仅隔离: " + pkg);
+      IsolationEngine.isolate(ctx, pkg, "管理员已移除");
+    }
+  }
+
   public static void request(final Context c, final String pkg) {
+    request(c, pkg, false);
+  }
+
+  public static void request(final Context c, final String pkg, final boolean manual) {
     if (c == null || pkg == null || !isAdminActive(c, pkg)) return;
+    boolean cont = manual || DefenseMode.canAutoUninstall(c);
+    if (manual) MANUAL_PKGS.add(pkg);
     synchronized (ADMIN_QUEUE) {
       if (pendingPkg != null) {
         if (ADMIN_QUEUE.size() < 20 && !ADMIN_QUEUE.contains(pkg)) ADMIN_QUEUE.addLast(pkg);
+        if (manual) MANUAL_PKGS.add(pkg);
         return;
       }
       // 先占位，准备/打开页面的 Shell 命令全部放到后台线程执行：
@@ -121,6 +195,8 @@ public final class AdminRemover {
       // 导致目标还没被禁用/停掉就打开了系统页，目标继续抢前台，面板点不到“停用”。
       pendingPkg = pkg;
       pendingCtx = c.getApplicationContext();
+      pendingContinue = cont;
+      pendingManual = manual;
       label = pkg;
       startedAt = System.currentTimeMillis();
       lastStepAt = 0L;
@@ -158,13 +234,13 @@ public final class AdminRemover {
             if (lbl != null && lbl.length() > 0) label = lbl;
           } catch (Throwable ignored) {
           }
-          // 2) Root 通道可直接用目标 UID 删管理员
-          if (Shell.useRoot() && removeByTargetUid(app, pkg)) {
-            ForceUninstall.run(app, pkg, pkg);
+          // 2) 先尝试高速移除（root/mjsu 目标 UID 或 dpm testOnly）
+          if (tryFastRemove(app, pkg)) {
+            afterAdminRemoved(app, pkg);
             finishAdmin();
             return;
           }
-          if (!Shell.useRoot()) {
+          if (!RootEnv.rootAvailable()) {
             LockKillerService.addLog("管理员移除：纯 Shell 模式，改用系统停用页（不调用 root）");
           }
           // 3) 纯 Shell：先禁用并强停目标，防止它反复自启覆盖/抢走系统停用页
@@ -180,7 +256,7 @@ public final class AdminRemover {
           } catch (Throwable ignored) {
           }
           if (!isAdminActive(app, pkg)) {
-            ForceUninstall.run(app, pkg, pkg);
+            afterAdminRemoved(app, pkg);
             finishAdmin();
             return;
           }
@@ -206,29 +282,58 @@ public final class AdminRemover {
           launch.putExtra(
               DevicePolicyManager.EXTRA_ADD_EXPLANATION,
               "神游安全正在停用该设备管理员以完成卸载");
-          launch.setClassName(
-              "com.android.settings",
-              "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd");
+          // 不写死设置页类名：Android 7 是 com.android.settings.DeviceAdminAdd，新系统/厂商路径也不同。
+          // 先按标准 ACTION_ADD_DEVICE_ADMIN 解析，再由系统/厂商设置接手；失败再逐级回退。
           launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+          final String[] adminAddClasses = {
+            "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
+            "com.android.settings.DeviceAdminAdd",
+            "com.android.settings.deviceadmin.DeviceAdminAdd"
+          };
           H.post(
               new Runnable() {
                 public void run() {
                   if (myGen != adminGen || !pkg.equals(pendingPkg)) return;
+                  boolean opened = false;
                   try {
                     app.startActivity(launch);
-                    startedAt = System.currentTimeMillis();
-                    startMonitor(myGen, pkg);
-                  } catch (Throwable t) {
+                    opened = true;
+                  } catch (Throwable ignored) {
+                  }
+                  for (String cls : adminAddClasses) {
+                    if (opened) break;
+                    try {
+                      Intent i2 = new Intent(launch);
+                      i2.setClassName("com.android.settings", cls);
+                      app.startActivity(i2);
+                      opened = true;
+                    } catch (Throwable ignored) {
+                    }
+                  }
+                  if (!opened) {
+                    try {
+                      Intent fb = new Intent("android.settings.DEVICE_ADMIN_SETTINGS");
+                      fb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      app.startActivity(fb);
+                      opened = true;
+                    } catch (Throwable ignored) {
+                    }
+                  }
+                  if (!opened) {
                     try {
                       Intent fb = new Intent(Settings.ACTION_SECURITY_SETTINGS);
                       fb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                       app.startActivity(fb);
-                      startedAt = System.currentTimeMillis();
-                      startMonitor(myGen, pkg);
-                    } catch (Throwable t2) {
-                      Toast.makeText(app, "打开设备管理员设置失败: " + t2, Toast.LENGTH_SHORT).show();
-                      finishAdmin();
+                      opened = true;
+                    } catch (Throwable ignored) {
                     }
+                  }
+                  if (opened) {
+                    startedAt = System.currentTimeMillis();
+                    startMonitor(myGen, pkg);
+                  } else {
+                    Toast.makeText(app, "打开设备管理员设置失败，请手动到系统设置停用管理员", Toast.LENGTH_LONG).show();
+                    finishAdmin();
                   }
                 }
               });
@@ -273,10 +378,7 @@ public final class AdminRemover {
             if (!isAdminActive(ctx, pkg)) {
               RECENT_REMOVED.put(pkg, Long.valueOf(now));
               LockKillerService.addLog("设备管理员已接管: " + pkg);
-              try {
-                ForceUninstall.run(ctx, pkg, pkg);
-              } catch (Throwable ignored) {
-              }
+              try { afterAdminRemoved(ctx, pkg); } catch (Throwable ignored) {}
               finishAdmin();
               return;
             }
@@ -371,9 +473,12 @@ public final class AdminRemover {
     Context c = pendingCtx;
     pendingPkg = null;
     pendingCtx = null;
+    pendingContinue = false;
+    pendingManual = false;
     String next = null;
     synchronized (ADMIN_QUEUE) { next = ADMIN_QUEUE.pollFirst(); }
-    if (next != null && c != null) request(c, next);
+    boolean man = next != null && MANUAL_PKGS.remove(next);
+    if (next != null && c != null) request(c, next, man);
   }
 
   public static boolean handleEvent(LockKillerService svc, AccessibilityEvent e) {

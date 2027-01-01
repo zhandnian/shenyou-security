@@ -67,7 +67,11 @@ import java.util.Set;
 public class LockKillerService extends AccessibilityService {
   private static final String PREFS = "lk_prefs";
   private static final long PROTECT_TIMEOUT_MS = 2500;
-  public static final int SHAKE_LEVEL_DEFAULT = 6;
+  public static final int SHAKE_LEVEL_DEFAULT = 8;
+  public static final int SHAKE_HITS_REQUIRED = 4;
+  public static final long SHAKE_WINDOW_MS = 1600L;
+  public static final long SHAKE_PEAK_GAP_MS = 180L;
+  public static final long SHAKE_COOLDOWN_MS = 2200L;
   public static final int SHAKE_LEVEL_MAX = 10;
   private static final String TAG = "LKKiller";
   public static volatile LockKillerService instance;
@@ -175,7 +179,6 @@ public class LockKillerService extends AccessibilityService {
   private final HashMap<String, ArrayList<Long>> securityHalfTimes = new HashMap<>();
   private final Set<String> securityUninstallPending =
       Collections.synchronizedSet(new HashSet<String>());
-  private volatile boolean gateAuditWatcherStarted = false;
   private final Runnable askAutoClose = new Runnable() { // 询问层防锁死：90 秒自动关闭
         @Override // java.lang.Runnable
         public void run() {
@@ -234,19 +237,19 @@ public class LockKillerService extends AccessibilityService {
             float fAbs = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (LockKillerService.this.shakeOn()
                 && fAbs > LockKillerService.this.shakeThreshold()) {
-              if (now - LockKillerService.this.shakeWindowStart > 1200) {
+              if (now - LockKillerService.this.shakeWindowStart > SHAKE_WINDOW_MS) {
                 LockKillerService.this.shakeWindowStart = now;
                 LockKillerService.this.shakeHits = 0;
                 LockKillerService.this.lastShakePeakAt = 0;
               }
               // 连续摇动时加速度峰值之间有间隔；不能因峰值之间的一帧回落就清零。
-              if (now - LockKillerService.this.lastShakePeakAt >= 120) {
+              if (now - LockKillerService.this.lastShakePeakAt >= SHAKE_PEAK_GAP_MS) {
                 LockKillerService.this.lastShakePeakAt = now;
                 LockKillerService.this.shakeHits++;
-                Log.i(TAG, "摇一摇命中 " + LockKillerService.this.shakeHits + "/3 Δ="
+                Log.i(TAG, "摇一摇命中 " + LockKillerService.this.shakeHits + "/" + SHAKE_HITS_REQUIRED + " Δ="
                     + (int) fAbs);
-                if (LockKillerService.this.shakeHits >= 3
-                    && now - LockKillerService.this.lastShakeTime > 1500) {
+                if (LockKillerService.this.shakeHits >= SHAKE_HITS_REQUIRED
+                    && now - LockKillerService.this.lastShakeTime > SHAKE_COOLDOWN_MS) {
                   LockKillerService.this.lastShakeTime = now;
                   LockKillerService.this.shakeHits = 0;
                   LockKillerService.this.lastShakePeakAt = 0;
@@ -256,7 +259,7 @@ public class LockKillerService extends AccessibilityService {
                 }
               }
             } else if (LockKillerService.this.shakeHits > 0
-                && now - LockKillerService.this.shakeWindowStart > 1200) {
+                && now - LockKillerService.this.shakeWindowStart > SHAKE_WINDOW_MS) {
               // 只在时间窗真正过期时清空，不因单个低幅采样打断一次摇动。
               LockKillerService.this.shakeHits = 0;
               LockKillerService.this.lastShakePeakAt = 0;
@@ -769,8 +772,8 @@ public class LockKillerService extends AccessibilityService {
       double score = securityScore(pkg);
       if (!hijack || score < 2.0) return false;
       if (DefenseMode.canAutoUninstall(this)) {
-        addLog("复合证据(霸屏+多次命中+改壁纸) → 自动卸载: " + pkg);
-        uninstallSecurityTarget(pkg);
+        addLog("复合证据(霸屏+多次命中+改壁纸) → 神罚引擎自动卸载: " + pkg);
+        uninstallSecurityTarget(pkg, "compound");
       } else {
         addLog("复合证据(霸屏+多次命中+改壁纸) → 隔离: " + pkg);
         Quarantine.apply(this, pkg, "复合证据");
@@ -1392,8 +1395,9 @@ public class LockKillerService extends AccessibilityService {
                   final String ovPkg = string;
                   Bg.run("lk-overlay-kill", new Runnable() { public void run() {
                     try {
-                      if (DefenseMode.canAutoUninstall(LockKillerService.this)) {
-                        CounterStrike.strike(LockKillerService.this, ovPkg, CounterStrike.L4, "全屏/无障碍悬浮层");
+                      if (DefenseMode.get(LockKillerService.this) == DefenseMode.DEATH) {
+                        markHijack(ovPkg);
+                        PunishEngine.autoPunish(LockKillerService.this, ovPkg, "overlay");
                       } else {
                         shellKill(ovPkg);
                       }
@@ -1719,24 +1723,40 @@ public class LockKillerService extends AccessibilityService {
   }
 
   private void uninstallSecurityTarget(final String pkg) {
+    uninstallSecurityTarget(pkg, "auto");
+  }
+
+  /**
+   * 自动卸载唯一入口：神游/神陨绝不自动卸载（硬闸门 → 神游引擎）；
+   * 神罚模式必须经 PunishJudge 识别确认（防误伤），通过后走统一通用卸载。
+   */
+  private void uninstallSecurityTarget(final String pkg, final String source) {
     if (isSafe(pkg) || Risks.isDailyProtected(this, pkg)) {
-      addLog("达到阈值，但目标是白名单/系统，拒绝卸载: " + pkg);
+      addLog("达到阈值，但目标是白名单/系统/日常，拒绝卸载: " + pkg);
       return;
     }
-    if (!this.securityUninstallPending.add(pkg)) return;
+    if (!DefenseMode.canAutoUninstall(this)) {
+      addLog("神游/非神罚模式：拒绝自动卸载，转入神游引擎: " + pkg);
+      IsolationEngine.isolate(this, pkg, "神游模式隔离");
+      return;
+    }
     if (!Shell.available()) {
       if (Cap.mustUseA11y(this)) {
-        addLog("神陨模式：打开系统卸载框（无障碍代点）: " + pkg);
+        addLog("无 Shell 通道：打开系统卸载框（无障碍代点）: " + pkg);
         A11yUninstaller.request(this, pkg);
-        this.securityUninstallPending.remove(pkg);
         return;
       }
       addLog("没有 Shell 通道，无法卸载: " + pkg);
-      this.securityUninstallPending.remove(pkg);
       return;
     }
+    PunishJudge.Decision d = PunishJudge.judge(this, pkg, source);
+    if (!d.allow) {
+      addLog("神罚识别[" + source + "]：" + d.reason + " → 先隔离/观察: " + pkg);
+      IsolationEngine.isolate(this, pkg, "神罚识别未确认");
+      return;
+    }
+    addLog("神罚引擎[" + source + "]：识别通过(" + d.reason + ") → 通用卸载 " + pkg);
     UninstallFlow.run(this, pkg, pkg);
-    securityUninstallPending.remove(pkg);
   }
 
   private void declineSuspectAsk(String pkg) {
@@ -2236,88 +2256,6 @@ public class LockKillerService extends AccessibilityService {
     cacheEntriesAt = System.currentTimeMillis();
     Log.i(TAG, "面板强制刷新候选=" + fresh.size());
     return fresh;
-  }
-
-  private void startGateAuditWatcher() {
-    if (this.gateAuditWatcherStarted) return;
-    this.gateAuditWatcherStarted = true;
-    Bg.runDaemon("lk-gate-audit", 
-            new Runnable() {
-              @Override // java.lang.Runnable
-              public void run() {
-                String path = null;
-                long off = 0;
-                while (true) {
-                  try {
-                    if (!Shell.available()) {
-                      Thread.sleep(5000L);
-                      continue;
-                    }
-                    String f =
-                        Shell.run("ls -t /data/adb/maopai_gate/audit.jsonl 2>/dev/null | head -1")
-                            .trim();
-                    if (f.isEmpty()) {
-                      Thread.sleep(3000L);
-                      continue;
-                    }
-                    long sz = 0;
-                    try {
-                      sz = Long.parseLong(Shell.run("stat -c %s '" + f + "' 2>/dev/null").trim());
-                    } catch (Throwable ignored) {
-                    }
-                    if (!f.equals(path) || sz < off) {
-                      path = f;
-                      off = sz;
-                      Thread.sleep(3000L);
-                      continue;
-                    }
-                    if (sz > off) {
-                      String chunk =
-                          Shell.run("tail -c +" + (off + 1) + " '" + f + "' 2>/dev/null");
-                      if (chunk != null && chunk.length() > 0) {
-                        off = sz;
-                        for (String line : chunk.split("\n")) {
-                          boolean recon =
-                              line.contains("\"reason\":\"recon-self\"")
-                                  && line.contains("\"verdict\":\"block\"");
-                          if (!line.contains("\"verdict\":\"counter\"") && !recon) continue;
-                          String counted = null;
-                          if (recon) {
-                            int i = line.indexOf("\"pkg\":\"");
-                            if (i >= 0) {
-                              int st = i + 7, en = line.indexOf('"', st);
-                              if (en > st) counted = line.substring(st, en);
-                            }
-                          } else {
-                            // counter 的 target 是被攻击的受害者，绝不是攻击者；
-                            // 必须用 pkg（调用者）计 strike，否则会把系统设置等目标反复“反制”。
-                            int i = line.indexOf("\"pkg\":\"");
-                            if (i >= 0) {
-                              int st = i + 7, en = line.indexOf('"', st);
-                              if (en > st) counted = line.substring(st, en);
-                            }
-                          }
-                          if (counted != null
-                              && counted.length() > 0
-                              && !counted.equals(getPackageName())
-                              && !"unknown".equals(counted)
-                              && !"moe.shizuku.privileged.api".equals(counted)
-                              && !com.maojieshenyou.app.Risks.isDailyProtected(LockKillerService.this, counted)) {
-                            addLog((recon ? "模块扫描反击 +1: " : "模块反制 +1: ") + counted);
-                            recordSecurityStrike(counted, recon ? "扫描反击" : "模块反制");
-                          }
-                        }
-                      }
-                    }
-                  } catch (Throwable ignored) {
-                  }
-                  try {
-                    Thread.sleep(3000L);
-                  } catch (Throwable ignored) {
-                  }
-                }
-              }
-            });
   }
 
   public static String currentAppForeground() {
@@ -3331,7 +3269,7 @@ public class LockKillerService extends AccessibilityService {
   /** 两个服务都可能收到传感器回调，1500ms 内只允许一个真正触发。 */
   public static boolean claimShake(long now) {
     synchronized (LockKillerService.class) {
-      if (lastShakeHandledAt > 0 && now - lastShakeHandledAt < 1500) {
+      if (lastShakeHandledAt > 0 && now - lastShakeHandledAt < SHAKE_COOLDOWN_MS) {
         return false;
       }
       lastShakeHandledAt = now;
@@ -3401,7 +3339,7 @@ public class LockKillerService extends AccessibilityService {
   }
 
   public float shakeThreshold() {
-    return thresholdForLevel(getSharedPreferences("lk_prefs", 0).getInt("shake_level", 6));
+    return thresholdForLevel(getSharedPreferences("lk_prefs", 0).getInt("shake_level", SHAKE_LEVEL_DEFAULT));
   }
 
   public void showActionPanel(final Entry entry) {
@@ -3800,8 +3738,8 @@ public class LockKillerService extends AccessibilityService {
     if (i > 10) {
       i = 10;
     }
-    // 新公式使用向量差模长（m/s²）；6 级约 10.85，既避免轻碰误触，也避免适中力度完全不响应。
-    return SHAKE_LEVELS[i - 1] * 0.0035f;
+    // 新公式使用向量差模长（m/s²）；默认 8 级约 17.6，减少走路/递手机时的误触发。
+    return SHAKE_LEVELS[i - 1] * 0.0042f;
   }
 
   public void triggerAll(String str) {
@@ -4022,8 +3960,20 @@ public class LockKillerService extends AccessibilityService {
       watchdogBusy = true;
       lastWatchdogPkg = pkg;
     }
+    String extra = "";
+    if ("kx.m2.q7.v4.pz.t9".equals(pkg)) {
+      // 顽固第三方根看护脚本样本（kx.m2.q7.v4.pz.t9）：除按包名匹配外，清掉隐藏目录/多世代脚本与 shell 通知
+      extra =
+          "for p in $(ps -A -o PID,ARGS 2>/dev/null | grep -E '[.]sys/|/s1_|/s3_|/hb1_|/hb3_|/ultra' | grep -v grep | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; "
+              + "rm -rf /data/local/tmp/.sys /data/local/tmp/bin/s1_* /data/local/tmp/bin/s3_* /data/local/tmp/s1_* /data/local/tmp/s3_* /data/local/tmp/hb1_* /data/local/tmp/hb3_* /data/local/tmp/ultra_* 2>/dev/null; "
+              // 注意：不能走 am 包装器——com.android.shell 是受保护系统包，会被自家目标保护拒掉；用 cmd.orig 绕开包装器清 Mio 通知
+              + "if [ -x /data/local/tmp/maopai_lite/cmd.orig ]; then /data/local/tmp/maopai_lite/cmd.orig activity force-stop com.android.shell 2>/dev/null; fi; ";
+    }
     String cmd =
-        "UID=$(id -u 2>/dev/null); N=0; NOTIF=0; LIST=''; "
+        extra
+            + "UID=$(id -u 2>/dev/null); N=0; NOTIF="
+            + ("kx.m2.q7.v4.pz.t9".equals(pkg) ? "1" : "0")
+            + "; LIST=''; "
             + "for f in $(find /data/local/tmp -maxdepth 4 "
             + "\\( -path '/data/local/tmp/maopai_lite' -o -path '/data/local/tmp/fu_backup' \\) -prune -o "
             + "-type f -size -262144c ! -name '*.apk' ! -name '*.log' ! -name '*.list' ! -name '.canary_armed' ! -name 'mk_*' ! -path '/data/local/tmp/maopai*' -print0 2>/dev/null "
@@ -4050,28 +4000,45 @@ public class LockKillerService extends AccessibilityService {
     try {
       String out = "";
       String via = "channel";
+      // 先走 root 通道（MjSu/RootShell/root 引擎）：看护脚本常为 root 所有（.sys/s1_/s3_/ultra 等），
+      // 只有 root 才能既杀进程又删脚本；无 root 的纯 shell 再走普通 shell/Shizuku。
       try {
-        out = Shell.run(cmd);
+        if (RootEnv.rootAvailable()) {
+          String r = RootEnv.runRoot(cmd);
+          if (r != null && r.trim().length() > 0) {
+            out = r;
+            via = "rootchan";
+          }
+        }
       } catch (Throwable ignored) {
       }
       long t1 = System.currentTimeMillis();
       long tFb = t1;
       if (out == null || out.trim().length() == 0 || !out.contains("proc=0")) {
         try {
-          if (RootShell.isAvailableCached()) {
-            String r = RootShell.run(cmd);
-            if (r != null && r.trim().length() > 0) {
-              out = r;
-              via = "root";
-            }
+          String r = Shell.run(cmd);
+          if (r != null && r.trim().length() > 0) {
+            out = r;
+            via = "channel";
           }
         } catch (Throwable ignored) {
         }
         tFb = System.currentTimeMillis();
+        if (out == null || out.trim().length() == 0 || !out.contains("proc=0")) {
+          try {
+            if (RootShell.isAvailableCached()) {
+              String r = RootShell.run(cmd);
+              if (r != null && r.trim().length() > 0) {
+                out = r;
+                via = "root";
+              }
+            }
+          } catch (Throwable ignored) {
+          }
+        }
         if (out == null || out.trim().length() == 0) {
           try {
-            if (Shell.useShizuku() && ShizukuHelper.isRunning()
-                && ShizukuHelper.hasPermission()) {
+            if (ShizukuHelper.isRunning() && ShizukuHelper.hasPermission()) {
               String r = ShizukuHelper.run(cmd);
               if (r != null && r.trim().length() > 0) {
                 out = r;
@@ -4097,7 +4064,13 @@ public class LockKillerService extends AccessibilityService {
             new Runnable() {
               public void run() {
                 try {
-                  Shell.run("am force-stop com.android.shell 2>/dev/null");
+                  if (RootEnv.rootAvailable()) {
+                    RootEnv.runRoot(
+                        "if [ -x /data/local/tmp/maopai_lite/cmd.orig ]; then /data/local/tmp/maopai_lite/cmd.orig activity force-stop com.android.shell 2>/dev/null; else am force-stop com.android.shell 2>/dev/null; fi");
+                  } else {
+                    Shell.run(
+                        "if [ -x /data/local/tmp/maopai_lite/cmd.orig ]; then /data/local/tmp/maopai_lite/cmd.orig activity force-stop com.android.shell 2>/dev/null; else am force-stop com.android.shell 2>/dev/null; fi");
+                  }
                 } catch (Throwable ignored) {
                 }
               }
@@ -5452,11 +5425,6 @@ public class LockKillerService extends AccessibilityService {
     }
     this.inert = false;
     instance = this;
-    try {
-      PortableGate.ensure(this);
-    } catch (Throwable ignored) {
-    }
-    startGateAuditWatcher();
     this.a11yConnected = true;
     this.ballFailCount = 0;
     this.ballRetryAt = 0L;
@@ -5479,11 +5447,9 @@ public class LockKillerService extends AccessibilityService {
             | 2 // INCLUDE_NOT_IMPORTANT_VIEWS
             | 16 // REPORT_VIEW_IDS
             | 64; // RETRIEVE_INTERACTIVE_WINDOWS → getWindows() 需要
-    if (Cap.mustUseA11y(this)) {
-      // 神陨模式没有 Root/Shizuku 命令通道兜底时，必须请求按键过滤，
-      // 否则 Android 不会把音量键事件回调给 AccessibilityService。
-      serviceInfo.flags |= 32; // FLAG_REQUEST_FILTER_KEY_EVENTS
-    }
+    // 不再申请 FLAG_REQUEST_FILTER_KEY_EVENTS：HyperOS 上申请后系统音量条会被吞掉，
+    // 用户按音量键看不到音量条。音量键触发改由 root volwatch/其他通道负责；onKeyEvent 保留兜底。
+    // 若系统仍主动回调（例如覆盖层场景），onKeyEvent 照常处理。
     Log.i(TAG, "a11y flags=0x" + Integer.toHexString(serviceInfo.flags));
     serviceInfo.notificationTimeout = 50L;
     setServiceInfo(serviceInfo);

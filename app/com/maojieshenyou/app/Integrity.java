@@ -8,11 +8,11 @@ import java.security.MessageDigest;
 
 /** v11.3：脚本/资产完整性——哈希不匹配就用内置副本覆盖。 */
 public final class Integrity {
-  private static final String[] SCRIPTS = {"lite.sh", "gate_shell.sh"};
+  private static final String[] SCRIPTS = {"gate_shell.sh"};
 
   private Integrity() {}
 
-    /** 脚本完整性：lite.sh 哈希与内置副本不一致时覆盖回去。 */
+    /** 脚本完整性：当前只校验 ShellGate（gate_shell.sh）的哈希/属主。 */
 public static void check(Context c) {
     try {
       if (!Shell.available()) return;

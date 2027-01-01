@@ -93,8 +93,8 @@ public final class PanelOverlay {
                                 || Whitelist.isProtected(c, fg)
                                 || Whitelist.isScreenRecorder(fg);
                         if (autoMode && !dailySafe) {
-                          LockKillerService.addLog("持续强杀：直接卸载锁机应用 " + fg);
-                          UninstallFlow.run(c, fg, fg);
+                          LockKillerService.addLog("持续强杀：神罚引擎识别锁机应用 " + fg);
+                          PunishEngine.autoPunish(c, fg, "panel");
                         } else {
                           SelfGuard.disableForPanel(c, fg);
                           LockKillerService.addLog("持续强杀：已停用锁机应用 " + fg);

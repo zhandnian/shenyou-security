@@ -92,10 +92,6 @@ public class GuardService extends Service {
         }
       };
 
-  /** v11.2：lite 进程（root/shell）通过广播驱动音量键触发与悬浮球保活。 */
-  private static final String LITE_BASE = "/data/local/tmp/maopai_lite";
-
-  private BroadcastReceiver liteBridge;
   private BroadcastReceiver pkgGone;
 
   private void registerPkgGone() {
@@ -139,110 +135,23 @@ public class GuardService extends Service {
     } catch (Throwable ignored) {}
   }
 
-  private void registerLiteBridge() {
-    if (liteBridge != null) return;
+  /** 仅部署 mjsu 通道所需的 root 辅助脚本；与旧版 lite/gate_lite 无关。 */
+  private void deployMjsuHelper() {
     try {
-      String token = ensureLiteToken();
-      liteBridge =
-          new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-              try {
-                String t = intent.getStringExtra("token");
-                String want = readLiteToken();
-                Log.i(
-                    "LKKiller",
-                    "lite broadcast action="
-                        + intent.getAction()
-                        + " tokenOK="
-                        + (want != null && !want.isEmpty() && want.equals(t)));
-                if (want == null || want.isEmpty() || !want.equals(t)) return;
-                String act = intent.getAction();
-                if (false) {
-                } else if ("com.maojieshenyou.app.ENSURE_BALL".equals(act)) {
-                  // v11.2：球只由主进程的 MainKeepService 创建，guard 进程不要再建一个（会出现两个球）
-                  try {
-                    startService(new Intent(GuardService.this, MainKeepService.class));
-                  } catch (Throwable ignored) {
-                  }
-                }
-              } catch (Throwable ignored) {
-              }
-            }
-          };
-      IntentFilter f = new IntentFilter();
-      f.addAction("com.maojieshenyou.app.ENSURE_BALL");
-      if (Build.VERSION.SDK_INT >= 33) {
-        registerReceiver(liteBridge, f, Context.RECEIVER_EXPORTED);
-      } else {
-        Compat.registerInternal(this, liteBridge, f);
-      }
-    } catch (Throwable ignored) {
-    }
-  }
-
-  /** v11.2：把新版 lite.sh 推到 /data/local/tmp 并拉起（音量键/悬浮球走 lite 进程）。 */
-  private void installLiteIfNeeded() {
-    try {
-      android.content.SharedPreferences sp = getSharedPreferences("lk_guard_prefs", 0);
-      String ver = sp.getString("lite_ver", "");
-      String now = "v11.3b";
-      if (now.equals(ver)) return;
       if (!Shell.available()) return;
-      java.io.InputStream in = getAssets().open("lite.sh");
-      java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-      byte[] b = new byte[8192];
-      int n;
-      while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-      in.close();
-      String b64 =
-          android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
-      String cmd =
-          "mkdir -p /data/local/tmp/maopai_lite; "
-              + "echo '"
-              + b64
-              + "' | base64 -d > /data/local/tmp/maopai_lite/lite.sh; chmod 755"
-              + " /data/local/tmp/maopai_lite/lite.sh; rm -f"
-              + " /data/local/tmp/maopai_lite/input.started"
-              + " /data/local/tmp/maopai_lite/gate_input.sh /data/local/tmp/maopai_lite/lite.*.pid;"
-              + " ps -A -o PID,ARGS 2>/dev/null | grep -E"
-              + " 'lite\\.sh|gate_lite\\.sh|gate_input\\.sh' | grep -v grep | awk '{print $1}' |"
-              + " xargs -r kill -9 2>/dev/null; sleep 1; (sh /data/local/tmp/maopai_lite/lite.sh"
-              + " >/dev/null 2>&1 &); echo ok";
-      Shell.run(cmd);
-      try {
-        java.io.InputStream mi = getAssets().open("mjsud.sh");
-        java.io.ByteArrayOutputStream mb = new java.io.ByteArrayOutputStream();
-        byte[] mbuf = new byte[8192];
-        int mn;
-        while ((mn = mi.read(mbuf)) > 0) mb.write(mbuf, 0, mn);
-        mi.close();
-        String mb64 = android.util.Base64.encodeToString(mb.toByteArray(), android.util.Base64.NO_WRAP);
-        Shell.run(
-            "mkdir -p /data/local/tmp/maopai_lite; echo '"
-                + mb64
-                + "' | base64 -d > /data/local/tmp/maopai_lite/mjsud.sh; "
-                + "chmod 755 /data/local/tmp/maopai_lite/mjsud.sh; "
-                + "if [ \"$(id -u)\" = \"0\" ]; then (setsid sh /data/local/tmp/maopai_lite/mjsud.sh >/dev/null 2>&1 &); fi; echo ok");
-      } catch (Throwable ignored) {
-      }
-      try {
-        StringBuilder v = new StringBuilder();
-        for (String pkg : VirusDb.knownPackages()) v.append(pkg).append('\n');
-        if (v.length() > 0) {
-          String b64v =
-              android.util.Base64.encodeToString(
-                  v.toString().getBytes(), android.util.Base64.NO_WRAP);
-          Shell.run(
-              "echo '"
-                  + b64v
-                  + "' | base64 -d > /data/local/tmp/maopai_lite/virus.list; chmod 644"
-                  + " /data/local/tmp/maopai_lite/virus.list");
-        }
-      } catch (Throwable ignored) {
-      }
-      sp.edit().putString("lite_ver", now).apply();
-      ModuleLogs.add("病毒防护", "lite 已更新：音量键/悬浮球由 lite 进程接管");
+      java.io.InputStream mi = getAssets().open("mjsud.sh");
+      java.io.ByteArrayOutputStream mb = new java.io.ByteArrayOutputStream();
+      byte[] mbuf = new byte[8192];
+      int mn;
+      while ((mn = mi.read(mbuf)) > 0) mb.write(mbuf, 0, mn);
+      mi.close();
+      String mb64 = android.util.Base64.encodeToString(mb.toByteArray(), android.util.Base64.NO_WRAP);
+      Shell.run(
+          "mkdir -p /data/local/tmp/maopai_lite; echo '"
+              + mb64
+              + "' | base64 -d > /data/local/tmp/maopai_lite/mjsud.sh; "
+              + "chmod 755 /data/local/tmp/maopai_lite/mjsud.sh; "
+              + "if [ \"$(id -u)\" = \"0\" ]; then (setsid sh /data/local/tmp/maopai_lite/mjsud.sh >/dev/null 2>&1 &); fi; echo ok");
     } catch (Throwable ignored) {
     }
   }
@@ -490,16 +399,15 @@ public class GuardService extends Service {
     }
     try {
       ensureLiteToken();
-      registerLiteBridge();
       registerPkgGone();
     } catch (Throwable ignored) {
     }
     try {
-      try {
-        Bg.run("guard-install-lite", new Runnable() { public void run() { installLiteIfNeeded(); } });
-      } catch (Throwable ignored) {
-        installLiteIfNeeded();
-      }
+      Bg.run("guard-clean-legacy", new Runnable() { public void run() { LegacyGateCleanup.run(GuardService.this); } });
+    } catch (Throwable ignored) {
+    }
+    try {
+      Bg.run("guard-mjsu-helper", new Runnable() { public void run() { deployMjsuHelper(); } });
     } catch (Throwable ignored) {
     }
     try {
@@ -565,7 +473,6 @@ public class GuardService extends Service {
 
   @Override // android.app.Service
   public void onDestroy() {
-    try { if (liteBridge != null) unregisterReceiver(liteBridge); } catch (Throwable ignored) {}
     try { if (pkgGone != null) unregisterReceiver(pkgGone); } catch (Throwable ignored) {}
     this.handler.removeCallbacks(this.tick);
     super.onDestroy();

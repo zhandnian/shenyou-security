@@ -162,7 +162,6 @@ public static synchronized void start(Context c) {
 
   /** 写入 shell 级门禁看门狗脚本（Shizuku/ADB 强停后快速自愈）。 */
   private static void writeWatcher(Context c) {
-    writeAssetIfMissing(c, "shell_gate_watch.sh", BASE + "/shell_gate_watch.sh");
     writeAssetIfMissing(c, "disable_watch.sh", BASE + "/disable_watch.sh");
     writeAssetIfMissing(c, "process_watch.sh", BASE + "/process_watch.sh");
     writeAssetIfMissing(c, "wipe_watch.sh", BASE + "/wipe_watch.sh");
@@ -297,7 +296,6 @@ public static synchronized void start(Context c) {
             + "  if [ \"$UIDN\" = \"0\" ] && [ -x \"$BASE/process_watch.sh\" ] && ! ps -A -o ARGS 2>/dev/null | grep -q \"[p]rocess_watch.sh\"; then setsid /system/bin/sh \"$BASE/process_watch.sh\" </dev/null >/dev/null 2>&1 & fi\n"
             + "  if [ \"$UIDN\" = \"0\" ] && [ -x \"$BASE/wipe_watch.sh\" ] && ! ps -A -o ARGS 2>/dev/null | grep -q \"[w]ipe_watch.sh\"; then setsid /system/bin/sh \"$BASE/wipe_watch.sh\" </dev/null >/dev/null 2>&1 & fi\n"
             + "  if [ \"$UIDN\" = \"0\" ] && [ -x \"$BASE/storm_watch.sh\" ] && ! ps -A -o ARGS 2>/dev/null | grep -q \"[s]torm_watch.sh\"; then setsid /system/bin/sh \"$BASE/storm_watch.sh\" </dev/null >/dev/null 2>&1 & fi\n"
-            + "  if [ \"$UIDN\" = \"0\" ] && [ -x \"$BASE/pkg_watch.sh\" ] && ! ps -A -o ARGS 2>/dev/null | grep -q \"[p]kg_watch.sh\"; then setsid /system/bin/sh \"$BASE/pkg_watch.sh\" </dev/null >/dev/null 2>&1 & fi\n"
             + "  if [ -f /data/adb/.mk_master_off ]; then sleep 5; continue; fi\n"
             + "  EV=0; if [ -f \"$BASE/pkgs.event\" ]; then rm -f \"$BASE/pkgs.event\"; EV=1; log pkg-event; fi\n"
             + "  [ -f $BASE/gate_off ] && { log off; exit 0; }\n"

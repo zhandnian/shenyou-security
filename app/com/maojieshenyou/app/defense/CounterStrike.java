@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 import com.maojieshenyou.app.LockKillerService;
+import com.maojieshenyou.app.PunishJudge;
 import com.maojieshenyou.app.ResponseMode;
 import com.maojieshenyou.app.Shell;
 import com.maojieshenyou.app.Shield;
@@ -96,7 +97,18 @@ public final class CounterStrike {
     } else if (rmode >= ResponseMode.AUTO_UNINSTALL) {
       level = L4;
     }
-    // 神罚模式：第一动作就是卸载，不再先撤无障碍/悬浮窗
+    // 神罚模式：先过识别系统（防误伤）；未确认的降级为隔离/缴械，不自动卸载
+    if (rmode >= ResponseMode.AUTO_UNINSTALL) {
+      PunishJudge.Decision pj = PunishJudge.judge(c, pkg, reason == null ? "counter" : reason);
+      if (!pj.allow) {
+        LockKillerService.addLog(
+            "神罚识别[" + reason + "]：" + pj.reason + " → 先隔离/缴械，不自动卸载: " + pkg);
+        autoUninstall = false;
+        rmode = ResponseMode.COUNTER;
+        level = Math.min(level, L3);
+      }
+    }
+    // 神罚模式：识别通过后第一动作就是卸载，不再先撤无障碍/悬浮窗
     if (rmode >= ResponseMode.AUTO_UNINSTALL) {
       final String why = reason;
       Bg.run("lk-auto-uninstall", 
@@ -140,6 +152,7 @@ public final class CounterStrike {
       return;
     }
     final int lv = Math.max(level, L2);
+    final boolean doAutoUninstall = autoUninstall;
     Bg.run("lk-counter", 
             new Runnable() {
               public void run() {
@@ -150,7 +163,7 @@ public final class CounterStrike {
                     ok |= disable(c, pkg, done);
                   }
                   if (lv >= L4) {
-                    if (autoUninstall) {
+                    if (doAutoUninstall) {
                       int ur = uninstallNow(c, pkg, done);
                       ok |= (ur == com.maojieshenyou.app.UninstallFlow.UNINSTALLED
                           || ur == com.maojieshenyou.app.UninstallFlow.PENDING_REBOOT);

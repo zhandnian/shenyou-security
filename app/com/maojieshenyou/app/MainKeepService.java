@@ -183,20 +183,20 @@ public class MainKeepService extends Service {
             float ddx = x - lastX, ddy = y - lastY, ddz = z - lastZ;
             float speed = (float) Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
             boolean on = getSharedPreferences("lk_prefs", 0).getBoolean("shake_trigger", true);
-            int lv = getSharedPreferences("lk_prefs", 0).getInt("shake_level", 6);
+            int lv = getSharedPreferences("lk_prefs", 0).getInt("shake_level", LockKillerService.SHAKE_LEVEL_DEFAULT);
             if (on && speed > LockKillerService.thresholdForLevel(lv)) {
-              if (now - shakeWindow > 1200) {
+              if (now - shakeWindow > LockKillerService.SHAKE_WINDOW_MS) {
                 shakeWindow = now;
                 shakeHits = 0;
                 lastShakePeakAt = 0L;
               }
               // 按峰值计数；峰值之间的低幅采样不再清零整个窗口。
-              if (now - lastShakePeakAt >= 120L) {
+              if (now - lastShakePeakAt >= LockKillerService.SHAKE_PEAK_GAP_MS) {
                 lastShakePeakAt = now;
                 shakeHits++;
-                android.util.Log.i("LKKiller", "摇一摇(Keep) 命中 " + shakeHits + "/3 Δ="
+                android.util.Log.i("LKKiller", "摇一摇(Keep) 命中 " + shakeHits + "/" + LockKillerService.SHAKE_HITS_REQUIRED + " Δ="
                     + (int) speed);
-                if (shakeHits >= 3 && now - lastShakeAt > 1500L) {
+                if (shakeHits >= LockKillerService.SHAKE_HITS_REQUIRED && now - lastShakeAt > LockKillerService.SHAKE_COOLDOWN_MS) {
                   lastShakeAt = now;
                   shakeHits = 0;
                   lastShakePeakAt = 0L;
@@ -205,7 +205,7 @@ public class MainKeepService extends Service {
                   }
                 }
               }
-            } else if (shakeHits > 0 && now - shakeWindow > 1200L) {
+            } else if (shakeHits > 0 && now - shakeWindow > LockKillerService.SHAKE_WINDOW_MS) {
               shakeHits = 0;
               lastShakePeakAt = 0L;
             }

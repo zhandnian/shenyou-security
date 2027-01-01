@@ -614,7 +614,7 @@ public class MainActivity extends Activity {
       status.setTextColor(Color.parseColor("#1B8A3A"));
     }
     TextView engineLink = new TextView(this);
-    engineLink.setText("⚡ 神游特权引擎  ›");
+    engineLink.setText("⚡ 特权通道引擎  ›");
     engineLink.setTextSize(13.0f);
     engineLink.setTypeface(null, Typeface.BOLD);
     engineLink.setLetterSpacing(0.04f);
@@ -1253,7 +1253,7 @@ public class MainActivity extends Activity {
                 sb.append("摇一摇开关：")
                     .append(getSharedPreferences("lk_prefs", 0).getBoolean("shake_trigger", true))
                     .append(" · 灵敏度 ")
-                    .append(getSharedPreferences("lk_prefs", 0).getInt("shake_level", 6))
+                    .append(getSharedPreferences("lk_prefs", 0).getInt("shake_level", LockKillerService.SHAKE_LEVEL_DEFAULT))
                     .append("/10\n");
                 sb.append("最近按键：").append(ago).append("\n\n");
                 String lite =
@@ -3086,7 +3086,7 @@ public class MainActivity extends Activity {
         .setMessage(
             "APK 内置：\n"
                 + "• maopai_guard 单模块\n"
-                + "• 内含 Gate A/B + 3 Lite + C5 + 扫描反制\n\n"
+                + "• 内含 pm/cmd/am 目标保护、卸载/清数据拦护、防格机看守、Shizuku 门禁看护\n\n"
                 + "支持 KernelSU / Magisk / APatch。安装后会立即热启动 service.sh，门禁和守护马上生效，无需重启；只有模块管理器列表刷新或系统级挂载才需要重启。当前单模块不含系统应用载荷。继续？")
         .setPositiveButton(
             "安装",
@@ -3100,33 +3100,48 @@ public class MainActivity extends Activity {
         .show();
   }
 
-  /** 刷入模块时的轻量动画和最终 Root 管理器成功界面。 */
+  /** 模块写入：固定阶段进度清单（恢复旧版干净动画，不再用闪烁/循环省略号）。 */
   private void startModuleInstallAnimation() {
-    final LinearLayout box = new LinearLayout(this);
+    final String[] stages = {
+      "校验模块包", "停止旧守护", "写入 maopai_guard", "交给 Root 管理器", "热启动并验证"
+    };
+    LinearLayout box = new LinearLayout(this);
     box.setOrientation(android.widget.LinearLayout.VERTICAL);
-    box.setGravity(android.view.Gravity.CENTER);
-    box.setPadding(dp(24), dp(22), dp(24), dp(18));
-    final android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
-    progress.setIndeterminate(true);
-    box.addView(progress, new LinearLayout.LayoutParams(dp(58), dp(58)));
-    final TextView status = new TextView(this);
-    status.setTextSize(15f);
-    status.setGravity(android.view.Gravity.CENTER);
-    status.setPadding(0, dp(14), 0, 0);
-    status.setText("正在准备模块…");
-    box.addView(status);
+    box.setPadding(dp(22), dp(18), dp(22), dp(12));
+    TextView title = new TextView(this);
+    title.setText("正在刷入 Root 模块");
+    title.setTextSize(20f);
+    title.setTypeface(null, android.graphics.Typeface.BOLD);
+    title.setTextColor(android.graphics.Color.parseColor("#1565C0"));
+    box.addView(title);
+    final TextView sub = new TextView(this);
+    sub.setText("阶段 1/5 · " + stages[0]);
+    sub.setTextSize(13f);
+    sub.setTextColor(android.graphics.Color.parseColor("#64748B"));
+    sub.setPadding(0, dp(6), 0, dp(10));
+    box.addView(sub);
+    final android.widget.ProgressBar bar =
+        new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    bar.setMax(100);
+    box.addView(bar, new LinearLayout.LayoutParams(-1, dp(12)));
+    final TextView[] rows = new TextView[stages.length];
+    for (int i = 0; i < stages.length; i++) {
+      TextView row = new TextView(this);
+      row.setTextSize(13f);
+      row.setText("○ " + stages[i]);
+      row.setTextColor(android.graphics.Color.parseColor("#94A3B8"));
+      row.setPadding(dp(2), dp(7), 0, dp(1));
+      rows[i] = row;
+      box.addView(row);
+    }
     final AlertDialog dialog =
         new AlertDialog.Builder(this)
-            .setTitle("正在刷入 Root 模块")
             .setView(box)
             .setCancelable(false)
             .show();
     final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-    final String[] stages = {
-      "正在校验模块包…", "正在写入 maopai_guard…", "正在交给 Root 管理器…", "正在热启动守护…"
-    };
     final boolean[] finished = {false};
-    final Runnable[] anim = new Runnable[1];
+    final Runnable[] advance = new Runnable[1];
     final int[] idx = {0};
     final Runnable timeout =
         new Runnable() {
@@ -3134,30 +3149,39 @@ public class MainActivity extends Activity {
           public void run() {
             if (finished[0]) return;
             finished[0] = true;
-            h.removeCallbacks(anim[0]);
+            h.removeCallbacks(advance[0]);
             if (dialog != null && dialog.isShowing()) dialog.dismiss();
             showModuleInstallResult("刷入超时：Root 管理器长时间没有返回结果。请检查模块管理器/权限后重试。");
           }
         };
     h.postDelayed(timeout, 30000L);
-    anim[0] =
+    advance[0] =
         new Runnable() {
           @Override
           public void run() {
-            if (dialog == null || !dialog.isShowing()) return;
-            status.setText(stages[idx[0] % stages.length] + "  " + "...".substring(0, idx[0] % 4));
-            status.animate().alpha(0.35f).setDuration(180).withEndAction(
-                new Runnable() {
-                  @Override
-                  public void run() {
-                    status.animate().alpha(1f).setDuration(220).start();
-                  }
-                });
-            idx[0]++;
-            h.postDelayed(anim[0], 450L);
+            if (finished[0] || dialog == null || !dialog.isShowing()) return;
+            int cur = idx[0];
+            for (int j = 0; j < rows.length; j++) {
+              if (j < cur) {
+                rows[j].setText("✓ " + stages[j]);
+                rows[j].setTextColor(android.graphics.Color.parseColor("#1B8A3A"));
+              } else if (j == cur) {
+                rows[j].setText("● " + stages[j]);
+                rows[j].setTextColor(android.graphics.Color.parseColor("#1565C0"));
+              } else {
+                rows[j].setText("○ " + stages[j]);
+                rows[j].setTextColor(android.graphics.Color.parseColor("#94A3B8"));
+              }
+            }
+            sub.setText("阶段 " + (cur + 1) + "/" + stages.length + " · " + stages[cur]);
+            bar.setProgress((int) ((cur + 1) * 100f / stages.length));
+            if (cur < stages.length - 1) {
+              idx[0] = cur + 1;
+              h.postDelayed(advance[0], 650L);
+            }
           }
         };
-    h.post(anim[0]);
+    h.post(advance[0]);
     Bg.run(
         "lk-module-install",
         new Runnable() {
@@ -3170,10 +3194,22 @@ public class MainActivity extends Activity {
                   public void run() {
                     if (finished[0]) return;
                     finished[0] = true;
-                    h.removeCallbacks(anim[0]);
+                    h.removeCallbacks(advance[0]);
                     h.removeCallbacks(timeout);
-                    if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                    showModuleInstallResult(r);
+                    for (int j = 0; j < rows.length; j++) {
+                      rows[j].setText("✓ " + stages[j]);
+                      rows[j].setTextColor(android.graphics.Color.parseColor("#1B8A3A"));
+                    }
+                    bar.setProgress(100);
+                    h.postDelayed(
+                        new Runnable() {
+                          @Override
+                          public void run() {
+                            if (dialog != null && dialog.isShowing()) dialog.dismiss();
+                            showModuleInstallResult(r);
+                          }
+                        },
+                        320L);
                   }
                 });
           }
@@ -3803,7 +3839,7 @@ public class MainActivity extends Activity {
           "触发参数",
           sharedPreferences.getInt("press_count", 3)
               + " 次 / 灵敏度 "
-              + sharedPreferences.getInt("shake_level", 6),
+              + sharedPreferences.getInt("shake_level", LockKillerService.SHAKE_LEVEL_DEFAULT),
           new Runnable() {
             @Override // java.lang.Runnable
             public void run() {
@@ -4663,7 +4699,7 @@ public class MainActivity extends Activity {
     linearLayout.addView(textView2);
     final SeekBar seekBar2 = new SeekBar(this);
     seekBar2.setMax(9);
-    seekBar2.setProgress(Math.max(0, Math.min(9, sharedPreferences.getInt("shake_level", 6) - 1)));
+    seekBar2.setProgress(Math.max(0, Math.min(9, sharedPreferences.getInt("shake_level", LockKillerService.SHAKE_LEVEL_DEFAULT) - 1)));
     textView2.setText(shakeText(seekBar2.getProgress() + 1));
     seekBar2.setOnSeekBarChangeListener(
         new SeekBar.OnSeekBarChangeListener() {
@@ -4881,7 +4917,6 @@ public class MainActivity extends Activity {
   @Override // android.app.Activity
   protected void onCreate(Bundle bundle) {
     final long uiStartAt = System.currentTimeMillis();
-    PortableGate.restoreBackup(this);
     final long phaseRestore = System.currentTimeMillis() - uiStartAt;
     try {
       DefenseMode.ensurePrefs(this);
@@ -4906,11 +4941,6 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) {}
               }
             });
-    // 系统门禁 Gate v2：重新接入 App 侧的基线同步与拦截提示
-    Bg.run("lk-gate-start", new Runnable() { public void run() {
-      try { GateClient.syncBaseline(MainActivity.this); } catch (Throwable ignored) {}
-      try { GateClient.startWatcher(MainActivity.this); } catch (Throwable ignored) {}
-    }});
     super.onCreate(bundle);
     try {
       CrashHandler.install(this);
@@ -4920,9 +4950,6 @@ public class MainActivity extends Activity {
       AutoGrant.apply(this);
     } catch (Throwable ignored) {
     }
-    Bg.run("update-check", new Runnable() { public void run() {
-      try { UpdateCheck.check(MainActivity.this); } catch (Throwable ignored) {}
-    }});
     try {
       Bg.run("lk-ui-deploy", 
               new Runnable() {
@@ -5002,10 +5029,6 @@ public class MainActivity extends Activity {
     Whitelist.seedIfNeeded(this);
     KeepAlive.scheduleJob(this);
     Shell.init(this);
-    try {
-      PortableGate.ensure(this);
-    } catch (Throwable ignored) {
-    }
     final long phaseInit = System.currentTimeMillis() - phasePre;
     try {
       openModuleRequested =
@@ -5150,6 +5173,8 @@ public class MainActivity extends Activity {
       }
     } catch (Throwable ignored) {}
     super.onResume();
+    // 自动更新：每次进入主页都检查并提示一次（不再 6 小时节流；有新版每次进页面都会提示）。
+    try { UpdateCheck.check(MainActivity.this); } catch (Throwable ignored) {}
     try {
       if (selfUninstallLostFocus
           && getSharedPreferences("lk_prefs", 0).getBoolean("self_uninstall_pending", false)) {
@@ -5164,10 +5189,6 @@ public class MainActivity extends Activity {
       panelHandler.removeCallbacks(panelTick);
       panelHandler.postDelayed(panelTick, 1500L);
     }
-    try {
-      try { PortableGate.forceEnsure(this); } catch (Throwable ignored) {}
-    } catch (Throwable ignored) {
-    }
     hideRecentTask();
     Bg.run("priv-scan", new Runnable() { public void run() {
       try { com.maojieshenyou.app.PrivilegeMonitor.scanNow(MainActivity.this); } catch (Throwable ignored) {}
@@ -5177,8 +5198,6 @@ public class MainActivity extends Activity {
     }
     if (landingShown) return;
     refreshAll();
-    GateClient.setActivity(this);
-    GateClient.checkIntercepts(this);
   }
 
   @Override
@@ -5502,7 +5521,5 @@ public class MainActivity extends Activity {
     panelHandler.removeCallbacks(panelTick);
     super.onPause();
 
-    GateClient.clearActivity(this);
-    PortableGate.saveBackup(this);
   }
 }

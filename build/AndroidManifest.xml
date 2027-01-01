@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:versionCode="16" android:versionName="4.12" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="com.maojieshenyou.app" platformBuildVersionCode="29" platformBuildVersionName="10">
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33">
+  </uses-sdk>
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW">
+  </uses-permission>
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES">
+  </uses-permission>
+  <uses-permission android:name="moe.shizuku.manager.permission.API_V23">
+  </uses-permission>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE">
+  </uses-permission>
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS">
+  </uses-permission>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE">
+  </uses-permission>
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS">
+  </uses-permission>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS">
+  </uses-permission>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED">
+  </uses-permission>
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM">
+  </uses-permission>
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM">
+  </uses-permission>
+  <uses-permission android:name="android.permission.WAKE_LOCK">
+  </uses-permission>
+  <uses-permission android:name="android.permission.VIBRATE">
+  </uses-permission>
+  <uses-permission android:name="android.permission.INTERNET">
+  </uses-permission>
+  <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE">
+  </uses-permission>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC">
+  </uses-permission>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE">
+  </uses-permission>
+  <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+  <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:fullBackupContent="false">
+    <activity android:name=".PrivilegeEngineActivity" android:exported="false" android:excludeFromRecents="true" android:label="神游特权引擎">
+    </activity>
+    <activity android:name=".ModuleActivity" android:exported="false" android:excludeFromRecents="true" android:label="模块区">
+    </activity>
+    <activity android:name=".GateActivity" android:exported="false" android:excludeFromRecents="true" android:label="门禁区">
+    </activity>
+    <activity android:name=".MainActivity" android:exported="true" android:excludeFromRecents="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN">
+        </action>
+        <category android:name="android.intent.category.LAUNCHER">
+        </category>
+      </intent-filter>
+    </activity>
+    <activity android:label="无线调试通道" android:name=".WirelessActivity" android:exported="false">
+    </activity>
+    <activity android:name=".PipelineActivity" android:exported="false" android:excludeFromRecents="true">
+    </activity>
+    <activity android:name=".WhitelistActivity" android:exported="false" android:excludeFromRecents="true">
+    </activity>
+    <activity android:label="授予权限" android:name=".PermActivity" android:exported="false" android:excludeFromRecents="true">
+    </activity>
+    <activity android:label="无障碍保活" android:name=".A11yKeepActivity" android:exported="false" android:excludeFromRecents="true">
+    </activity>
+    <service android:label="@string/accessibility_service_label" android:name=".LockKillerService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService">
+        </action>
+      </intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config">
+      </meta-data>
+    </service>
+    <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true">
+    </meta-data>
+    <receiver android:name=".AdminReceiver" android:permission="android.permission.BIND_DEVICE_ADMIN" android:exported="true">
+      <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin">
+      </meta-data>
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED">
+        </action>
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".BootReceiver" android:exported="false" android:directBootAware="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED">
+        </action>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED">
+        </action>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED">
+        </action>
+      </intent-filter>
+    </receiver>
+    <service android:name=".GuardService" android:exported="true" android:process=":guard" android:stopWithTask="false" android:foregroundServiceType="dataSync">
+    </service>
+    <receiver android:name=".KeepAliveReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="com.maojieshenyou.app.KEEPALIVE_ALARM">
+        </action>
+        <action android:name="com.maojieshenyou.app.BOOT_RETRY">
+        </action>
+      </intent-filter>
+    </receiver>
+    <service android:name=".MainKeepService" android:exported="true" android:stopWithTask="false" android:foregroundServiceType="dataSync">
+    </service>
+    <service android:name=".KeepAliveJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" android:stopWithTask="false">
+    </service>
+    <provider android:name="rikka.shizuku.ShizukuProvider" android:enabled="true" android:exported="true" android:multiprocess="false" android:authorities="com.maojieshenyou.app.shizuku">
+    </provider>
+    <service android:name=".AdBlockDnsService" android:exported="false" android:foregroundServiceType="dataSync"/>
+    <service android:name=".AdBlockVpnService" android:exported="false" android:foregroundServiceType="dataSync" android:permission="android.permission.BIND_VPN_SERVICE">
+      <intent-filter>
+        <action android:name="android.net.VpnService"/>
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

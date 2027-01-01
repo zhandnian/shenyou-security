@@ -34,12 +34,12 @@ public final class DefenseMode {
 
   public static String label(int m) {
     if (m == A11Y) {
-      return "神陨模式";
+      return "神陨模式 · 纯无障碍";
     }
     if (m == DEATH) {
-      return "神罚模式";
+      return "神罚模式 · 神罚引擎";
     }
-    return "神游模式";
+    return "神游模式 · 神游引擎";
   }
 
   public static String desc(int m) {
@@ -47,9 +47,9 @@ public final class DefenseMode {
       return "只用无障碍：不需要 Root/Shizuku/无线ADB，兼容性最好；拦截率约 50%，只能告警、逃生、代点卸载，不能强杀";
     }
     if (m == DEATH) {
-      return "危险应用自动卸载：全屏霸屏/无障碍悬浮层/高危特权应用直接 pm uninstall（白名单/系统除外），不再逐次询问。⚠️ 后果自负";
+      return "神罚引擎：识别到霸屏/锁机/高危特征后直接通用卸载（含设备管理员、顽固应用及第三方看护脚本）；带防误伤识别，系统/白名单/日常应用/普通全屏不会误伤。";
     }
-    return "特权通道（Root/Shizuku/无线ADB）：正常反打，卸载/禁用需确认";
+    return "神游引擎：只撤权、强停、冻结、隔离；不会自动卸载任何应用，只有你手动点确认卸载才会卸载。";
   }
 
   /** v4.67：启动时对齐 defense_mode 与 channel_mode，避免「显示神游模式、实际走无障碍」 */
@@ -67,6 +67,12 @@ public final class DefenseMode {
       if (sp.getBoolean("channel_mode_user_set", false)
           && "a11y".equals(sp.getString("channel_mode", ""))) {
         sp.edit().putInt(KEY, A11Y).apply();
+      }
+      // v17.95：旧版默认 6 级过于灵敏；迁移一次到新默认 8 级（用户可在设置里手动调回）。
+      if (!sp.getBoolean("shake_tuned_v2", false)) {
+        int oldLv = sp.getInt("shake_level", LockKillerService.SHAKE_LEVEL_DEFAULT);
+        if (oldLv < LockKillerService.SHAKE_LEVEL_DEFAULT) oldLv = LockKillerService.SHAKE_LEVEL_DEFAULT;
+        sp.edit().putInt("shake_level", oldLv).putBoolean("shake_tuned_v2", true).apply();
       }
       int m = get(c);
       sp.edit().putString("channel_mode", m == A11Y ? "a11y" : "privileged").apply();

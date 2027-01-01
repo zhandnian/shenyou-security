@@ -88,21 +88,6 @@ public final class Shell {
     return run(KILL_LOOP, sb.toString());
   }
 
-  /** 把命令写入模块共享队列（job_worker 会在主通道卡死时接管执行）。 */
-  public static void enqueueJob(String cmd, int timeoutSec) {
-    try {
-      if (timeoutSec <= 0) timeoutSec = 8;
-      if (timeoutSec > 10) timeoutSec = 10;
-      String body = timeoutSec + "\n" + cmd;
-      String b64 = android.util.Base64.encodeToString(
-          body.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-      String id = "j" + System.currentTimeMillis() + "_" + (System.nanoTime() % 1000);
-      RootShell.run("mkdir -p /data/local/tmp/maopai_lite/jobs; chmod 700 /data/local/tmp/maopai_lite/jobs; echo '" + b64
-          + "' | base64 -d > /data/local/tmp/maopai_lite/jobs/" + id + ".job; chmod 600 /data/local/tmp/maopai_lite/jobs/"
-          + id + ".job 2>/dev/null");
-    } catch (Throwable ignored) {}
-  }
-
   /** Root 与 shell 通道并行强杀，任何一路可用即可生效。 */
   public static void forceStopDual(final java.util.List<String> list) {
     if (list == null || list.isEmpty()) return;
@@ -119,7 +104,6 @@ public final class Shell {
     Bg.runOrNewThread("kill-root", new Runnable() { public void run() {
       try { Shell.run(KILL_LOOP, input); } catch (Throwable ignored) {}
     }});
-    try { enqueueJob(KILL_LOOP, 10); } catch (Throwable ignored) {}
     if (availableFast()) Bg.runOrNewThread("kill-shell", new Runnable() { public void run() {
       try {
         final String ch = activeChannel();

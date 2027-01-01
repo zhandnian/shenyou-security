@@ -64,10 +64,11 @@ public final class UiFx {
       if (c == null || !enabled(c)) return;
       Vibrator v = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
       if (v == null || !v.hasVibrator()) return;
+      // 默认幅度（-1/DEFAULT_AMPLITUDE）比 60/255 更容易感知；HyperOS 部分机型会静默忽略低幅度短震。
       if (Build.VERSION.SDK_INT >= 26) {
-        v.vibrate(VibrationEffect.createOneShot(18L, 60));
+        v.vibrate(VibrationEffect.createOneShot(28L, VibrationEffect.DEFAULT_AMPLITUDE));
       } else {
-        v.vibrate(18L);
+        v.vibrate(28L);
       }
     } catch (Throwable ignored) {
     }

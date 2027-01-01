@@ -3,15 +3,19 @@ package com.maojieshenyou.app;
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.res.ColorStateList;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,13 +41,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 神游特权引擎：真实探测通道，允许切换并为每个通道提供独立动画。 */
+/** 特权通道引擎：真实探测通道，允许切换并为每个通道提供独立动画（与防护模式区分）。 */
 public class PrivilegeEngineActivity extends Activity {
   private static final String PREF_CHANNEL = "engine_channel";
   private final Handler ui = new Handler(Looper.getMainLooper());
   private final Map<String, Boolean> available = new HashMap<>();
   private final Map<String, String> labels = new HashMap<>();
-  private final List<Animator> animators = new ArrayList<>();
+  private final Map<String, Animator> iconAnimations = new HashMap<>();
+  private ObjectAnimator rowPulse;
+  private ObjectAnimator barAnimator;
+  private final AtomicBoolean probing = new AtomicBoolean(false);
+  private volatile boolean probeAgain = false;
+  private volatile boolean resumed = false;
+  private AlertDialog currentDialog;
   private TextView topChannel;
   private TextView topDetail;
   private LinearLayout privilegeContainer;
@@ -60,9 +70,11 @@ public class PrivilegeEngineActivity extends Activity {
   private boolean pendingRefreshOnly = false;
 
   public static String preferred(Context c) {
-    if (c == null) return "wireless";
+    if (c == null) return Build.VERSION.SDK_INT >= 30 ? "wireless" : "root";
     String p = c.getSharedPreferences("lk_prefs", 0).getString(PREF_CHANNEL, "");
-    if (p == null || p.isEmpty() || "wired".equals(p)) return "wireless";
+    if (p == null || p.isEmpty() || "wired".equals(p)) {
+      return Build.VERSION.SDK_INT >= 30 ? "wireless" : "root";
+    }
     return p;
   }
 
@@ -160,7 +172,10 @@ public class PrivilegeEngineActivity extends Activity {
     return Color.parseColor("#F59E0B");
   }
 
-  /** 每个通道一个不同的图标动画；只在页面可见时运行。 */
+  /**
+   * 每个通道一个图标动画；只在页面可见时运行，且只运行当前通道的动画。
+   * Android 7（API 25 及以下）关闭持续循环动画：旧机硬件加速下多次无限动画容易闪烁/掉帧。
+   */
   private void addAnimation(final TextView icon, final String id) {
     final Animator a;
     if ("wireless".equals(id)) {
@@ -170,23 +185,14 @@ public class PrivilegeEngineActivity extends Activity {
       x.setRepeatMode(ValueAnimator.REVERSE);
       a = x;
     } else if ("root".equals(id)) {
-      ObjectAnimator sx = ObjectAnimator.ofFloat(icon, "scaleX", 1f, 1.13f);
-      ObjectAnimator sy = ObjectAnimator.ofFloat(icon, "scaleY", 1f, 1.13f);
-      // AnimatorSet 本身没有 repeat 属性，使用两个同步的 ObjectAnimator 包装为
-      // 一个 ValueAnimator 的更新回调，保持 root 专属的呼吸缩放。
-      final ObjectAnimator[] pair = new ObjectAnimator[] {sx, sy};
-      ValueAnimator pulse = ValueAnimator.ofFloat(0f, 1f);
-      pulse.setDuration(850);
-      pulse.setRepeatCount(ValueAnimator.INFINITE);
-      pulse.setRepeatMode(ValueAnimator.REVERSE);
-      pulse.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-        public void onAnimationUpdate(ValueAnimator v) {
-          float f = (Float) v.getAnimatedValue();
-          pair[0].setCurrentFraction(f);
-          pair[1].setCurrentFraction(f);
-        }
-      });
-      a = pulse;
+      ObjectAnimator r = ObjectAnimator.ofPropertyValuesHolder(
+          icon,
+          PropertyValuesHolder.ofFloat("scaleX", 1f, 1.13f),
+          PropertyValuesHolder.ofFloat("scaleY", 1f, 1.13f));
+      r.setDuration(850);
+      r.setRepeatCount(ValueAnimator.INFINITE);
+      r.setRepeatMode(ValueAnimator.REVERSE);
+      a = r;
     } else if ("wired".equals(id)) {
       ObjectAnimator r = ObjectAnimator.ofFloat(icon, "rotation", -12f, 12f);
       r.setDuration(1150);
@@ -206,15 +212,71 @@ public class PrivilegeEngineActivity extends Activity {
       alpha.setRepeatMode(ValueAnimator.REVERSE);
       a = alpha;
     }
-    animators.add(a);
+    iconAnimations.put(id, a);
   }
 
-  private void startAnimations() { for (Animator a : animators) if (!a.isStarted()) a.start(); }
-  private void stopAnimations() { for (Animator a : animators) { try { a.cancel(); } catch (Throwable ignored) {} } }
+  private void startAnimations() {
+    if (!resumed || Build.VERSION.SDK_INT < 26) return;
+    if (currentDialog != null && currentDialog.isShowing()) return;
+    String active = (currentId == null || currentId.isEmpty()) ? preferred(this) : currentId;
+    for (Map.Entry<String, Animator> e : iconAnimations.entrySet()) {
+      Animator a = e.getValue();
+      boolean on = e.getKey().equals(active);
+      try {
+        if (on) {
+          if (!a.isStarted()) a.start();
+        } else if (a.isStarted()) {
+          a.cancel();
+        }
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  private void stopRowPulse() {
+    if (rowPulse != null) {
+      try { rowPulse.cancel(); } catch (Throwable ignored) {}
+      rowPulse = null;
+    }
+  }
+
+  private void stopAnimations() {
+    for (Animator a : iconAnimations.values()) {
+      try {
+        if (a.isStarted()) a.cancel();
+      } catch (Throwable ignored) {}
+    }
+    stopRowPulse();
+    if (barAnimator != null) {
+      try { barAnimator.cancel(); } catch (Throwable ignored) {}
+      barAnimator = null;
+    }
+  }
+
+  private void updateIconAnimation() {
+    if (!resumed) return;
+    if (Build.VERSION.SDK_INT < 26 || (currentDialog != null && currentDialog.isShowing())) {
+      for (Animator a : iconAnimations.values()) {
+        try { if (a.isStarted()) a.cancel(); } catch (Throwable ignored) {}
+      }
+      return;
+    }
+    String active = (currentId == null || currentId.isEmpty()) ? preferred(this) : currentId;
+    for (Map.Entry<String, Animator> e : iconAnimations.entrySet()) {
+      Animator a = e.getValue();
+      try {
+        if (e.getKey().equals(active)) {
+          if (!a.isStarted()) a.start();
+        } else if (a.isStarted()) {
+          a.cancel();
+        }
+      } catch (Throwable ignored) {}
+    }
+  }
 
   @Override
   protected void onResume() {
     super.onResume();
+    resumed = true;
     startAnimations();
     if (pendingRefreshOnly) {
       pendingRefreshOnly = false;
@@ -244,28 +306,53 @@ public class PrivilegeEngineActivity extends Activity {
 
   @Override
   protected void onPause() {
+    resumed = false;
     stopAnimations();
     super.onPause();
   }
 
   @Override
+  protected void onDestroy() {
+    stopAnimations();
+    try {
+      if (currentDialog != null && currentDialog.isShowing()) currentDialog.dismiss();
+    } catch (Throwable ignored) {}
+    super.onDestroy();
+  }
+
+  @Override
   protected void onCreate(Bundle b) {
+    // 保留 Light 主题（系统 AlertDialog 是浅色，避免深色底配深色字看不清）；
+    // 窗口底色在首帧前改成与页面一致的深色，减少 Android 7 开页白屏闪烁。
     super.onCreate(b);
+    setTitle("特权通道引擎");
     Crash.init(this);
+    try {
+      getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#111B24")));
+    } catch (Throwable ignored) {}
+    if (Build.VERSION.SDK_INT >= 21) {
+      try {
+        getWindow().setStatusBarColor(Color.parseColor("#111B24"));
+        getWindow().setNavigationBarColor(Color.parseColor("#111B24"));
+      } catch (Throwable ignored) {}
+    }
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(Color.parseColor("#111B24"));
     LinearLayout root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(dp(16), dp(20), dp(16), dp(28));
 
-    SpannableStringBuilder hero = new SpannableStringBuilder("神游特权引擎");
+    SpannableStringBuilder hero = new SpannableStringBuilder("特权通道引擎");
     hero.setSpan(new ForegroundColorSpan(Color.parseColor("#F5F9FF")), 0, hero.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     hero.setSpan(new StyleSpan(Typeface.BOLD), 0, hero.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     TextView title = new TextView(this);
     title.setText(hero);
     title.setTextSize(28);
     title.setLetterSpacing(0.06f);
-    title.setShadowLayer(dp(6), 0, dp(2), 0x22000000);
+    if (Build.VERSION.SDK_INT >= 26) {
+      // Android 7 上 TextView 阴影 + 无限动画容易重绘闪烁；旧系统直接用纯色字。
+      title.setShadowLayer(dp(6), 0, dp(2), 0x22000000);
+    }
     root.addView(title);
 
     privilegeContainer = new LinearLayout(this); privilegeContainer.setOrientation(LinearLayout.VERTICAL);
@@ -340,13 +427,19 @@ public class PrivilegeEngineActivity extends Activity {
   }
 
   private void startPulse(final TextView v) {
+    stopRowPulse();
     if (v == null) return;
+    if (Build.VERSION.SDK_INT < 26) {
+      // 旧系统关掉文字 alpha 循环，避免 SELinux/GPU 较弱的机器上闪字
+      v.setAlpha(1f);
+      return;
+    }
     ObjectAnimator a = ObjectAnimator.ofFloat(v, "alpha", 0.45f, 1f);
     a.setDuration(700);
     a.setRepeatCount(ValueAnimator.INFINITE);
     a.setRepeatMode(ValueAnimator.REVERSE);
     a.start();
-    animators.add(a);
+    rowPulse = a;
   }
 
   private void showConnectionProgress(final String id, final boolean switchAfter) {
@@ -381,12 +474,22 @@ public class PrivilegeEngineActivity extends Activity {
         .setPositiveButton("", null)
         .create();
     dialog.setCanceledOnTouchOutside(false);
+    stopAnimations();
+    currentDialog = dialog;
+    dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+      public void onDismiss(DialogInterface d) {
+        if (currentDialog == dialog) currentDialog = null;
+        stopRowPulse();
+        startAnimations();
+      }
+    });
     dialog.show();
     final Button retry = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
     retry.setVisibility(View.GONE);
     dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(new View.OnClickListener() {
       public void onClick(View v) {
         cancelled.set(true);
+        stopRowPulse();
         dialog.dismiss();
       }
     });
@@ -468,6 +571,7 @@ public class PrivilegeEngineActivity extends Activity {
         ui.post(new Runnable() { public void run() {
           if (cancelled.get()) return;
           finished[0] = true;
+          stopRowPulse();
           title.setText("连接成功");
           title.setTextColor(Color.parseColor("#1B8A3A"));
           sub.setText(channelLabel(id) + " 已通过真实探针验证；通道隔离已生效");
@@ -502,7 +606,6 @@ public class PrivilegeEngineActivity extends Activity {
             new Thread(new Runnable() {
               public void run() {
                 try { Thread.sleep(350L); } catch (Throwable ignored) {}
-                try { PortableGate.forceEnsure(PrivilegeEngineActivity.this); } catch (Throwable ignored) {}
                 try { ShellGate.ensure(PrivilegeEngineActivity.this); } catch (Throwable ignored) {}
               }
             }, "lk-engine-regate").start();
@@ -553,9 +656,19 @@ public class PrivilegeEngineActivity extends Activity {
   }
 
   private void animateBar(ProgressBar bar, int target) {
+    if (barAnimator != null) {
+      try { barAnimator.cancel(); } catch (Throwable ignored) {}
+      barAnimator = null;
+    }
+    if (bar == null) return;
+    if (Build.VERSION.SDK_INT < 26) {
+      bar.setProgress(target);
+      return;
+    }
     ObjectAnimator a = ObjectAnimator.ofInt(bar, "progress", bar.getProgress(), target);
-    a.setDuration(480);
+    a.setDuration(300);
     a.start();
+    barAnimator = a;
   }
 
   private void failDialog(final String id, final String[] steps, final TextView[] rows, final ProgressBar bar,
@@ -565,6 +678,7 @@ public class PrivilegeEngineActivity extends Activity {
     ui.post(new Runnable() { public void run() {
       if (cancelled.get() || finished[0]) return;
       finished[0] = true;
+      stopRowPulse();
       title.setText("连接未完成");
       title.setTextColor(Color.parseColor("#C62828"));
       sub.setText(msg);
@@ -601,6 +715,15 @@ public class PrivilegeEngineActivity extends Activity {
   private void selectChannel(final String id) {
     if ("wired".equals(id)) {
       showWiredGuide();
+      return;
+    }
+    if ("wireless".equals(id) && Build.VERSION.SDK_INT < 30) {
+      new AlertDialog.Builder(this)
+          .setTitle("无线调试不可用")
+          .setMessage("无线 ADB / 无线调试需要 Android 11 及以上；当前系统是 Android "
+              + Build.VERSION.RELEASE + "。请改用 Root、Shizuku 或 mjsu 通道。")
+          .setPositiveButton("知道了", null)
+          .show();
       return;
     }
     if (!probeDone) {
@@ -669,6 +792,11 @@ public class PrivilegeEngineActivity extends Activity {
         Toast.makeText(this, "请在 Shizuku 中允许授权，返回后自动重试", Toast.LENGTH_LONG).show();
       }
     } else if ("wireless".equals(id)) {
+      if (Build.VERSION.SDK_INT < 30) {
+        pendingAuthChannel = null;
+        Toast.makeText(this, "当前 Android 版本不支持无线调试，请选择 Root / Shizuku / mjsu", Toast.LENGTH_LONG).show();
+        return;
+      }
       pendingAuthChannel = "wireless";
       if (!wifiDebuggingEnabled()) {
         try {
@@ -739,6 +867,7 @@ public class PrivilegeEngineActivity extends Activity {
   }
 
   private boolean wifiDebuggingEnabled() {
+    if (Build.VERSION.SDK_INT < 30) return false;
     try {
       return Settings.Global.getInt(getContentResolver(), "adb_wifi_enabled", 0) == 1;
     } catch (Throwable ignored) {
@@ -801,6 +930,10 @@ public class PrivilegeEngineActivity extends Activity {
   }
 
   private void probeAll() {
+    if (!probing.compareAndSet(false, true)) {
+      probeAgain = true;
+      return;
+    }
     probeDone = false;
     final int me = ++generation;
     final String active = preferred(this);
@@ -811,7 +944,9 @@ public class PrivilegeEngineActivity extends Activity {
       shizukuStatus.setText("检测中…"); mjsuStatus.setText("检测中…");
     }});
     new Thread(new Runnable() { public void run() {
+      try {
       final String[] r = new String[6];
+      final boolean wifiSupported = Build.VERSION.SDK_INT >= 30;
       boolean mjOk = false;
       boolean rootOk = false;
       boolean wifiOk = false;
@@ -842,7 +977,9 @@ public class PrivilegeEngineActivity extends Activity {
       }
       // wireless
       if ("wireless".equals(active)) {
-        if (!wifiOn) {
+        if (!wifiSupported) {
+          r[3] = "不支持 · 本机 Android " + Build.VERSION.RELEASE + " 无无线调试（需 Android 11+）· 点击切换";
+        } else if (!wifiOn) {
           r[3] = "无线调试未开启 · 点击去开启";
         } else {
           try {
@@ -856,7 +993,9 @@ public class PrivilegeEngineActivity extends Activity {
       } else {
         boolean cached = false;
         try { cached = Adb.isAvailable(); } catch (Throwable ignored) {}
-        r[3] = "未启用（" + (!wifiOn ? "无线调试未开启" : (cached ? "无线调试已连接" : "无线调试已开启未连接")) + "）· 点击切换";
+        r[3] = !wifiSupported
+            ? "未启用（本机 Android 不支持无线调试）· 点击切换"
+            : "未启用（" + (!wifiOn ? "无线调试未开启" : (cached ? "无线调试已连接" : "无线调试已开启未连接")) + "）· 点击切换";
       }
       // shizuku
       if ("shizuku".equals(active)) {
@@ -888,6 +1027,7 @@ public class PrivilegeEngineActivity extends Activity {
         available.put("shizuku", "shizuku".equals(act) && fSh);
         available.put("wired", false);
         currentId = act;
+        updateIconAnimation();
         probeDone = true;
         lastProbeAt = System.currentTimeMillis();
         boolean curOk = "mjsu".equals(act) ? fMj
@@ -897,9 +1037,11 @@ public class PrivilegeEngineActivity extends Activity {
         if (curOk) {
           hint = "通道隔离已开启：只使用「" + channelLabel(act) + "」，不会回退到其它权限。";
         } else if ("wireless".equals(act)) {
-          hint = wifiEnabledNow
-              ? "无线调试已开启但未连接：点无线 ADB 去授权/配对，回来自动重试。"
-              : "无线调试未开启：点无线 ADB 去开启，回来自动重试。";
+          hint = Build.VERSION.SDK_INT < 30
+              ? "本机 Android " + Build.VERSION.RELEASE + " 不支持无线调试（需要 Android 11+）：请切换 Root / Shizuku / mjsu。"
+              : (wifiEnabledNow
+                  ? "无线调试已开启但未连接：点无线 ADB 去授权/配对，回来自动重试。"
+                  : "无线调试未开启：点无线 ADB 去开启，回来自动重试。");
         } else if ("root".equals(act)) {
           hint = "Root 未授权：点 Root 去授权，回来自动重试。";
         } else if ("shizuku".equals(act)) {
@@ -920,6 +1062,15 @@ public class PrivilegeEngineActivity extends Activity {
         wiredStatus.setText(out[5]);
         wiredStatus.setTextColor(Color.parseColor(out[5].startsWith("已检测到") ? "#B26A00" : "#C62828"));
       }});
+      } finally {
+        probing.set(false);
+        if (probeAgain) {
+          probeAgain = false;
+          ui.post(new Runnable() { public void run() {
+            if (!isFinishing()) probeAll();
+          }});
+        }
+      }
     }}, "privilege-engine-probe").start();
   }
 }

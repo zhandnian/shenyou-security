@@ -150,7 +150,7 @@ public final class UninstallFlow {
     // 卸载前先拆掉目标留下的 root 看护脚本/通知，否则它可能在 pm uninstall 成功瞬间
     // force-stop 本应用，导致卸载后的清理与结果日志被中途打断。
     try {
-      LockKillerService.cleanupWatchdogsBounded(pkg, 2000L);
+      LockKillerService.cleanupWatchdogsBounded(pkg, 900L);
     } catch (Throwable ignored) {
     }
 
@@ -167,11 +167,15 @@ public final class UninstallFlow {
     // 必须先走系统的“停用设备管理员”界面，由 AdminRemover 代点，再重新执行卸载；
     // 不能直接 L2 删 APK 后显示“待重启”，否则用户看到的就是卸载失败。
     if (AdminRemover.isAdminActive(c, pkg)) {
-      if (!AdminRemover.isHandling(pkg)) {
+      if (AdminRemover.isHandling(pkg)) return ADMIN_WAIT;
+      // 通用卸载：先尝试高速拆管理员（root/mjsu 目标 UID 自移除 / dpm testOnly），成功则继续同一轮卸载
+      if (AdminRemover.tryFastRemove(c, pkg)) {
+        LockKillerService.addLog("设备管理员快速移除成功，继续卸载: " + pkg);
+      } else {
         LockKillerService.addLog("卸载暂停：先接管设备管理员 " + pkg);
-        AdminRemover.request(c, pkg);
+        AdminRemover.request(c, pkg, true);
+        return ADMIN_WAIT;
       }
-      return ADMIN_WAIT;
     }
 
     if (!Shell.available()) {

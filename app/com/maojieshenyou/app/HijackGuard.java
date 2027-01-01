@@ -32,15 +32,13 @@ public static boolean check(Context c, String pkg) {
         return true;
       }
       LockKillerService.markHijack(pkg);
-      Revoke.revoke(c, pkg);
-      Shell.run(
-          "am force-stop "
-              + pkg
-              + " 2>/dev/null; for p in $(pidof "
-              + pkg
-              + " 2>/dev/null); do kill -9 $p 2>/dev/null; done");
-      Quarantine.apply(c, pkg, "疑似霸屏");
-      LockKillerService.addLog("霸屏处置完成: " + pkg + "（撤权+强杀+隔离）");
+      if (DefenseMode.get(c) == DefenseMode.DEATH) {
+        LockKillerService.addLog("霸屏识别 → 神罚引擎: " + pkg);
+        PunishEngine.autoPunish(c, pkg, "hijack");
+        return true;
+      }
+      IsolationEngine.isolate(c, pkg, "疑似霸屏");
+      LockKillerService.addLog("霸屏处置完成(神游模式·隔离): " + pkg);
       return true;
     } catch (Throwable ignored) {
       return false;
