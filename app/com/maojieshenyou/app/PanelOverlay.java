@@ -107,7 +107,12 @@ public final class PanelOverlay {
                       }
                     }
                     // 合并原 SUPPRESS_RUN：面板期间同时清理高风险应用与冻结自启项，只保留一条 500ms 回路
-                    try { SelfGuard.panelStrike(c); } catch (Throwable ignored) {}
+                    int n = 0;
+                    try { n = SelfGuard.panelStrike(c); } catch (Throwable ignored) {}
+                    if (!firstKillLogged) {
+                      firstKillLogged = true;
+                      LockKillerService.addLog("面板预清场（后台）：" + n + " 个");
+                    }
                     try { SelfGuard.enforceFrozen(c); } catch (Throwable ignored) {}
                   } catch (Throwable ignored) {
                   } finally {
@@ -148,7 +153,11 @@ public final class PanelOverlay {
                           } else {
                             lastKillFg = null;
                           }
-                          SelfGuard.panelStrike(c);
+                          int n = SelfGuard.panelStrike(c);
+                          if (!firstKillLogged) {
+                            firstKillLogged = true;
+                            LockKillerService.addLog("面板预清场（后台）：" + n + " 个");
+                          }
                           SelfGuard.enforceFrozen(c);
                         } catch (Throwable ignored) {
                         }
@@ -175,6 +184,8 @@ public final class PanelOverlay {
 
   /** v11.3：面板打开后前台就是我们自己，必须记住"面板前的目标" */
   private static volatile String panelTarget = null;
+  private static volatile boolean firstKillLogged = false;
+  private static volatile String lastRenderedSig = null;
 
   private static volatile long lastShowAt = 0L;
 
@@ -212,8 +223,9 @@ public final class PanelOverlay {
     } catch (Throwable ignored) {
     }
     suppressCtx = c.getApplicationContext();
-    // 只保留一条 500ms 回路（FAST_RUN 已合并 panelStrike/enforceFrozen），避免双回路并发 root 风暴
-    SUPPRESS.postDelayed(FAST_RUN, 200L);
+    firstKillLogged = false;
+    // 首屏列表先出，再启动清场：延迟 300ms，只保留一条 FAST_RUN 回路，避免开面板瞬间 root 风暴卡 UI
+    SUPPRESS.postDelayed(FAST_RUN, 300L);
   }
 
   private static void stopSuppress() {
@@ -314,23 +326,9 @@ public final class PanelOverlay {
         LockKillerService svc = LockKillerService.instance;
         if (svc != null) svc.performGlobalActionHome();
       } catch (Throwable ignored) {}
-    } else {
-      Bg.runOrNewThread("lk-panel-prekill", 
-              new Runnable() {
-                public void run() {
-                  try { ShellGate.refreshAllow(c); } catch (Throwable ignored) {}
-                  try {
-                    int n = SelfGuard.preKillFast(c);
-                    LockKillerService.addLog("面板预清场（后台）：" + n + " 个");
-                  } catch (Throwable ignored) {
-                  }
-                  try {
-                    SelfGuard.tripleKill(c);
-                  } catch (Throwable ignored) {
-                  }
-                }
-              });
     }
+    // v18.6：不再在 show() 里同步/并发跑两轮全量强杀（曾把主线程/CPU 拖住，导致列表 1~2 秒才出来）。
+    // 首屏先同步渲染缓存列表，清场由 startSuppress 的 FAST_RUN 在 300ms 后单轮启动。
   }
 
   private static String panelSubtitle(Context c) {
@@ -475,28 +473,27 @@ public final class PanelOverlay {
       } catch (Throwable ignored) {
       }
       vibrateFeedback(c);
-      startSuppress(c);
-
+      // load 在 startSuppress 之前：保证首屏列表先渲染/入队，再启动 300ms 后的清场回路
       final Runnable load =
           new Runnable() {
             public void run() {
               final int gen = ++panelLoadGen;
+              final LockKillerService svc = LockKillerService.instance;
+              // 首屏：主线程只读缓存（内存/3.7KB 磁盘文件），立刻渲染列表，不等 PackageManager
+              List<LockKillerService.Entry> first = null;
+              try {
+                first = svc != null ? svc.peekEntries() : LockKillerService.readEntryCache(app);
+              } catch (Throwable ignored) {
+              }
+              if (first != null && !first.isEmpty()) {
+                renderPanelRows(c, ui, list, sub, first, gen, panelStart, true);
+              }
+              // 后台刷新：真正扫描包列表/风险；耗时再长也不挡住首屏
               Bg.runOrNewThread(
-                  "panel-load-old-ui",
+                  "panel-load-fresh",
                   new Runnable() {
                     public void run() {
-                      LockKillerService svc = LockKillerService.instance;
-                      List<LockKillerService.Entry> first = null;
-                      try {
-                        first =
-                            svc != null
-                                ? svc.peekEntries()
-                                : LockKillerService.readEntryCache(app);
-                      } catch (Throwable ignored) {
-                      }
-                      if (first != null) {
-                        renderPanelRows(c, ui, list, sub, first, gen, panelStart, true);
-                      }
+                      try { ShellGate.refreshAllow(c); } catch (Throwable ignored) {}
                       List<LockKillerService.Entry> fresh = null;
                       try {
                         fresh =
@@ -507,7 +504,7 @@ public final class PanelOverlay {
                       }
                       if (fresh != null) {
                         renderPanelRows(c, ui, list, sub, fresh, gen, panelStart, false);
-                      } else if (first == null) {
+                      } else if (gen == panelLoadGen) {
                         ui.post(
                             new Runnable() {
                               public void run() {
@@ -569,11 +566,13 @@ public final class PanelOverlay {
           try { wm.removeViewImmediate(root); } catch (Throwable ignored) {}
           current = null;
           CHECKS.clear();
+          lastRenderedSig = null;
           ui.removeCallbacks(clearNotice);
           LockKillerService.stopOverlaySuppress();
         }
       });
       load.run();
+      startSuppress(c);
     } catch (Throwable t) {
       Toast.makeText(c, "面板失败: " + t, Toast.LENGTH_LONG).show();
     }
@@ -641,11 +640,25 @@ public final class PanelOverlay {
       final long panelStart,
       final boolean firstPhase) {
     final List<LockKillerService.Entry> targets = selectHighRiskWithSameName(c, raw);
+    final StringBuilder sigB = new StringBuilder();
+    for (LockKillerService.Entry e : targets) {
+      sigB.append(e.pkg).append(':').append(e.accessibility ? '1' : '0').append(e.score).append(':')
+          .append(e.accOn ? '1' : '0').append(e.overlay ? '1' : '0').append('|');
+    }
+    final String sig = sigB.toString();
+    final boolean sameAsBefore = !firstPhase && sig.equals(lastRenderedSig);
     ui.post(
         new Runnable() {
           public void run() {
             if (gen != panelLoadGen) return;
             try {
+              if (sameAsBefore) {
+                long now = System.currentTimeMillis();
+                LockKillerService.addLog(
+                    "面板后台刷新完成：" + (now - panelStart) + "ms · " + targets.size() + " 个（列表无变化，未重绘）");
+                return;
+              }
+              lastRenderedSig = sig;
               list.removeAllViews();
               CHECKS.clear();
               sub.setText(panelSubtitle(c) + " · 共 " + targets.size() + " 个");

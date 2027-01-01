@@ -41,9 +41,20 @@ public final class StrongKill {
   public static List<String> allTargets(Context c) {
     LinkedHashSet<String> out = new LinkedHashSet<>();
     try {
-      for (LockKillerService.Entry e : LockKillerService.collectAll(c)) {
-        if (e == null || e.pkg == null || e.system) continue;
-        if (safeTarget(c, e.pkg)) out.add(e.pkg);
+      // 只读内存/磁盘缓存，绝不在面板清场线程里触发 PackageManager 全量扫描（MIUI 上能卡十几秒）
+      java.util.List<LockKillerService.Entry> entries = null;
+      LockKillerService svc = LockKillerService.instance;
+      if (svc != null) {
+        try { entries = svc.peekEntries(); } catch (Throwable ignored) {}
+      }
+      if (entries == null || entries.isEmpty()) {
+        try { entries = LockKillerService.readEntryCache(c); } catch (Throwable ignored) {}
+      }
+      if (entries != null) {
+        for (LockKillerService.Entry e : entries) {
+          if (e == null || e.pkg == null || e.system) continue;
+          if (safeTarget(c, e.pkg)) out.add(e.pkg);
+        }
       }
     } catch (Throwable ignored) {
     }

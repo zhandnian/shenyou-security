@@ -1,4 +1,4 @@
-# 构建说明（v18.5）
+# 构建说明（v18.6）
 
 `repack.sh` 是“只替换 classes.dex”的重打包脚本：模板 APK 提供已编译的 AndroidManifest/resources，javac 编译 `../app`，d8 生成 classes.dex，再以模板为壳重打包并签名。
 
@@ -8,7 +8,7 @@
 - d8/R8 jar（`D8_JAR`）、apksigner jar（`APKSIGNER_JAR`）、aapt2（`AAPT2`）、Python 3
 - 第三方编译依赖（如启用 NativeAdbBridge/无线 ADB）：libadb-android、SPAKE2、Conscrypt、BouncyCastle 的 jar；本包不含
 - 模板 APK、签名 keystore：自行提供
-- v18.5 完整运行还依赖未公开的 gate/lite/sentinel 脚本、assets 与 native 目录；本包不含
+- v18.6 完整运行还依赖未公开的 gate/lite/sentinel 脚本、assets 与 native 目录；本包不含
 
 ## 本包脚本默认路径
 `repack.sh` 的 `TOOLCHAIN_DIR` 为本 `build/` 目录：
@@ -22,7 +22,7 @@
 cd build
 ./repack.sh --src ../app --template /path/template.apk \
   --out /path/shenyou-built.apk --build-dir /path/build-work \
-  --version-name 18.5 --version-code 1905 \
+  --version-name 18.6 --version-code 1906 \
   --ks /path/your.jks --ks-pass yourpass --ks-key-alias youralias
 ```
 `./repack.sh --help` 可查看全部参数。
