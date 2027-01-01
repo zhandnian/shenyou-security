@@ -133,10 +133,8 @@ public final class Whitelist {
       if (isEssential(pkg)) return true;
       if (isScreenRecorder(pkg)) return true;
       if (CriticalApps.isCritical(c, pkg)) return true;
-      // 历史版本/自动保护会把日常应用（微信/QQ/支付宝/抖音等）与病毒库可信应用写进 whitelist；
-      // 显式强杀/清场时它们不再豁免（否则用户手动清场时这些应用永远杀不掉，强度很低）。
-      // 用户自己加入的非日常/非可信白名单仍然保护。
-      if (Risks.isDailyProtected(c, pkg) || VirusDb.isTrusted(pkg)) return false;
+      // 用户白名单是硬保护：只要在 whitelist 里（不管是游戏、微信/QQ 还是普通应用），
+      // 显式强杀/清场也绝不杀；要清掉某个常用应用，先从白名单移除。自动/日常保护另走 isProtected。
       if (userWhitelist(c).contains(pkg)) return true;
     } catch (Throwable ignored) {
     }

@@ -1,18 +1,18 @@
-# 神游安全（Shenyou Security）· 应用层源码包 v18.2
+# 神游安全（Shenyou Security）· 应用层源码包 v18.3
 
 > 应用层源码、构建脚本与归属说明。**本包不是一键可构建的完整发行版**；门禁/哨兵/模块脚本、模板 APK、第三方依赖 jar、签名密钥与站点 token 均不在包内（原因见下）。
 > 公开说明页：https://maopai.pages.dev/source.html
 
-## v18.2 变更摘要
+## v18.3 变更摘要
 - 模式/引擎命名：神游模式 → 神游引擎（只撤权/强停/冻结/隔离，不自动卸载）；神罚模式 → 神罚引擎（识别通过后通用卸载，带防误伤识别）。
 - 自动更新：每次进入主页检查 `version.json` 并提示；“以后再说”仅关闭本次提示；支持包名/版本信息校验。
 - 通用 Root/Android 7/厂商适配：补全 KernelSU/KSU Next/SukiSU/Magisk/APatch/SuperSU 的 su 路径与管理器包；模块管理强制直连 Root；Android 7 特权引擎关闭持续动画；设备管理员跳转兼容 Android 7 与厂商设置。
 - 神罚引擎：无障碍+霸屏直接判定；管理员+霸屏等中等证据先观察、记住首击信号、二次确认后卸载；管理员移除、第三方看护脚本清理走通用高速卸载。
-- v18.2 源码包日期：2027-01-01；对应 App 18.2 / versionCode 1902。
+- v18.3 源码包日期：2027-01-01；对应 App 18.3 / versionCode 1903。
 
 ## 本包包含
 - `app/`：应用层 Java 源码（约 5.9 万行，含 Shizuku/Sui 兼容源码；第三方组件按各自许可证分发）
-- `build/AndroidManifest.xml`：当前 v18.2 APK 的已配置 Manifest（由模板 + 补丁生成，供审计参考）
+- `build/AndroidManifest.xml`：当前 v18.3 APK 的已配置 Manifest（由模板 + 补丁生成，供审计参考）
 - `build/repack.sh` + `repack_apk.py` / `zipalign.py` / `patch_manifest_version.py`：无 Gradle 的“替换 classes.dex”重打包脚本及辅助文件
 - `LICENSE`：MIT（仅本项目原创代码）
 - `NOTICE.md`：第三方组件、明确借鉴/调研过的开源项目与许可说明
@@ -48,7 +48,7 @@ cd build
 ./repack.sh --src ../app \
   --template /path/to/template.apk \
   --out /path/to/shenyou-built.apk \
-  --version-name 18.2 --version-code 1902 \
+  --version-name 18.3 --version-code 1903 \
   --build-dir /path/to/build-work \
   --ks /path/to/your.jks --ks-pass yourpass \
   --ks-key-alias youralias

@@ -3773,6 +3773,18 @@ public class LockKillerService extends AccessibilityService {
       addLog("总开关休眠中：忽略物理触发 " + str);
       return;
     }
+    // 误触保护：前台是用户白名单应用（如正在挂着的游戏）时，音量三连/摇晃不触发清场。
+    // 防止调音量/游戏按键连按把面板召出来顺手清场；要应急可用悬浮球或先退出白名单应用。
+    try {
+      String fg = currentAppForeground();
+      if (fg != null
+          && !fg.equals(getPackageName())
+          && Whitelist.userWhitelist(this).contains(fg)) {
+        addLog("物理触发忽略（" + str + "）：前台在白名单 " + fg);
+        return;
+      }
+    } catch (Throwable ignored) {
+    }
     // v11.2：3 秒冷却，避免连按/重复事件把「一键清场」刷爆
     long now = System.currentTimeMillis();
     if (now - lastTriggerAt < 3000L) return;
